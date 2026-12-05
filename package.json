@@ -1,12 +1,12 @@
 {
   "name": "w-data-pipeline",
-  "version": "1.0.72",
+  "version": "1.0.73",
   "main": "dist/w-data-pipeline.umd.js",
   "dependencies": {
-    "wsemi": "^1.9.95"
+    "wsemi": "^1.9.103"
   },
   "devDependencies": {
-    "w-orm-lmdb": "^1.0.102",
+    "w-orm-lmdb": "^1.0.103",
     "w-package-tools": "^1.1.34"
   },
   "scripts": {
