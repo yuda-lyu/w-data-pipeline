@@ -1,13 +1,14 @@
 {
   "name": "w-data-pipeline",
-  "version": "1.0.75",
+  "version": "1.0.76",
+  "description": "資料抓取、去重與分階段處理之管線框架",
   "main": "dist/w-data-pipeline.umd.js",
   "dependencies": {
-    "wsemi": "^1.9.106"
+    "wsemi": "^1.9.107"
   },
   "devDependencies": {
-    "w-orm-lmdb": "^1.0.105",
-    "w-package-tools": "^1.1.36"
+    "w-orm-lmdb": "^1.0.106",
+    "w-package-tools": "^1.1.37"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
@@ -22,7 +23,12 @@
     "tool",
     "pipeline",
     "data",
-    "nodejs"
+    "nodejs",
+    "dedup",
+    "fetch",
+    "去重",
+    "管線",
+    "抓取"
   ],
   "author": "yuda-lyu(semisphere)",
   "license": "MIT"
