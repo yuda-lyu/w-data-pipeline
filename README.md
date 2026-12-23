@@ -260,6 +260,25 @@ console.log(report.stages[1].result)
 // => [ '文章A', '文章B' ]
 ```
 
+## 數值設定與主鍵策略之判讀
+逾時、重試、延遲、併發、截止、保留與字數／筆數上限，全套件以同一規則判讀（內部件 `src/util/numSetting.mjs`，不由主入口匯出；各站不自寫判斷）：
+
+| 設定 | 有效值 |
+|---|---|
+| `timeoutMs`、`retryDelayMs` | 0～2147483647 之整數毫秒（`timeoutMs: 0` ＝ 不設限） |
+| `retries` | 0 以上之整數（0 ＝ 不重試）；套件不另設上限 |
+| `concurrency`、`mapLimit` 之 `limit` | 1 以上之整數（預設 1） |
+| `deadlineMs` | 0 以上之安全整數毫秒（0 ＝ 不設限） |
+| `staleMs` | 1 以上之整數毫秒（預設 3600000） |
+| `maxTextChars`、`maxItems`、`minTextChars` | 0 以上之整數（`minTextChars` 預設 1） |
+| `marginMs`、`reserveMs`、`floorMs` | 非負數（`floorMs` 為正數）；`reserveOf` 之保留、`deadlineMsOf` 之邊際與下限 |
+
+- 接受十進位數字字串（如 `'1000'`，轉為數字），不接受 `'0x10'`、`Infinity`、`NaN`、小數（整數類）、負數、包裝物件、逾上限者；`undefined`／`null` 視同未給，用預設。
+- **定義期欄位**（`defineFetcher`、`defineStage`、`definePipeline` 之 `timeoutMs`、`retries`、`retryDelayMs`、`deadlineMs`）給了而無效，立即拋 `ContractError`，訊息為 `invalid <名稱>: must be <種類描述>`（不含傳入之值）。
+- **執行期選項**（`runListFetch`／`runDetailFetch`／`mapLimit`／`createContext`／`normalizeItem(s)`／`normalizeContent`／`deadlineMsOf`／`reserveOf`／`acquireLock`／`inspectLock` 之選項）給了而無效，視同未給、用預設，於開工前判一次，不拋錯。
+- 主鍵策略 `keyOf` 只認 `'raw'`、`'asis'`、`'normalized'`、`'unwrapped'` 或自訂函數；其餘（含 `'toString'`、`'constructor'`、`'__proto__'` 等繼承名稱，以及非字串）一律拋 `ContractError`，訊息列出可用策略名，不回顯所給之值。四種策略對同一輸入算出之主鍵與先前版本逐字相同。
+- 無效參數之錯誤訊息為英文 `invalid <名稱>: must be <種類描述>`，不含傳入之路徑、網址或資料內容；僅「鎖與日誌之既有訊息字面」（見〈執行鎖之預設實作〉與〈日誌之預設實作〉）維持不變。
+
 ## Compatibility
 `openCollection({ WOrm, path, db, cl })` takes the ORM constructor from the caller (dependency injection). The injected ORM must follow the w-orm-lmdb interface: `select`, `selectByPk`, `insert`, `save`, `del`, `close`, where `save` and `del` report a single-record failure as `{ ok: 0, err }` instead of rejecting.
 
@@ -300,7 +319,7 @@ if (report.lockSkipped) {
 ```
 
 - **取得與釋放**：以 `'wx'`（`O_CREAT|O_EXCL`）原子建立鎖檔；已存在時以 `inspectLock` 判定，可接管者（`none`／`corrupt`／`dead`／`stale`）刪除後再建立一次（至多兩回合，同時接管之輸者回 `ok:false`）；父目錄不存在自動建立。`release` 只在鎖檔 nonce 仍為自己時才刪檔，被接管後晚到的 `release` 不會刪掉接管者的鎖；重複 `release` 不拋錯。
-- **陳舊期限由持鎖者宣告**：鎖檔記 `{ pid, at, staleMs, nonce }`，他人判定一律以持鎖者宣告之 `staleMs` 為準（長時執行宣告數百分鐘、每小時輪次宣告 65 分共用一把鎖時，輪次不會於 65 分後接管仍在跑的長時執行）；鎖檔無宣告值或宣告值不合理（非正整數、逾 7 天）時退回取鎖者之 `opt.staleMs`。
+- **陳舊期限由持鎖者宣告**：鎖檔記 `{ pid, at, staleMs, nonce }`，他人判定一律以持鎖者宣告之 `staleMs` 為準（長時執行宣告數百分鐘、每小時輪次宣告 65 分共用一把鎖時，輪次不會於 65 分後接管仍在跑的長時執行）；鎖檔無宣告值或宣告值不合理（非正整數、逾 7 天）時退回取鎖者之 `opt.staleMs`；`opt.staleMs` 須為正整數毫秒（數字字串亦收），`Infinity`、`'0x10'`、小數、逾 4294967295 者視為無效而取預設 3600000。持鎖行程是否存活以 wsemi `isPidAlive` 判定（只有 `ESRCH` 判死，無法判定者視為存活，不搶鎖）。
 - **同一行程也互斥**：同一行程內第二次取同一把鎖回 `ok:false`，訊息為「本行程已持有此鎖（&lt;file&gt;）：同一行程內不可重複取得」；鎖檔 pid 為本行程但 nonce 不在行程內登記表者視為前一個同 pid 行程之殘留（可接管）。登記表為**模組級單一份**，故同一行程內取用同一把鎖者須用同一份本模組（主入口與深層路徑匯入者即為同一份；兩份實作各有自己的登記表，混用會互判殘留而接管）。
 - **`inspectLock(file, { staleMs })`**（唯讀，不取得、不修改）：回 `{ state, pid, at, ageMs, staleMs, staleMsFrom:'holder'|'caller', alive, clockSkew, self }`，`state` 為 `none`（無鎖檔）、`corrupt`（壞檔或逾 2 秒寬限仍空）、`dead`（持鎖行程不存在，或為本行程 pid 之前世殘留）、`stale`（行程存活但逾陳舊期限）、`held`（行程存活且未逾期，含建立中之空檔）、`self`（本行程現持有）。時鐘回撥（鎖時刻在未來）時 `ageMs` 以 0 計並標 `clockSkew`。
 - **訊息契約**：被占用時 `message` 前綴為「另一個執行中（pid X，已執行 Ns，陳舊期限 N 分（持鎖者宣告））」；`definePipeline` 以 `管道[name] 略過本輪：…` 轉印之，巡檢據字樣比對，不可改字。
@@ -314,7 +333,7 @@ let limitMin = parseIsoDuration('PT20M') //ISO-8601 時距(只認 PT…H…M…S
 let pl = definePipeline({ name: '抓取彙整', stages: [ /* ... */ ], deadlineMs: deadlineMsOf(limitMin) }) //20 分鐘 → 840000 毫秒
 ```
 
-- `deadlineMsOf(limitMin, { marginMs, floorMs })` ＝ `max(floorMs, round(limitMin × 60000) − marginMs)`，一律取整（下游對非整數各自靜默失效）。`DEADLINE_MARGIN_MS` ＝ 360000（6 分，吸收排程端啟動延遲、子程序強殺保險與單次外部呼叫超出其逾時之量），`DEADLINE_FLOOR_MS` ＝ 600000（上限很短時寧可讓排程上限去截斷，不讓每段都因預算為負而不開工）；`limitMin` 須為非負有限數，否則拋錯；`opt` 非物件視為 `{}`，無效之 `marginMs`／`floorMs` 用預設。
+- `deadlineMsOf(limitMin, { marginMs, floorMs })` ＝ `max(floorMs, round(limitMin × 60000) − marginMs)`，一律取整（下游對非整數各自靜默失效）。`DEADLINE_MARGIN_MS` ＝ 360000（6 分，吸收排程端啟動延遲、子程序強殺保險與單次外部呼叫超出其逾時之量），`DEADLINE_FLOOR_MS` ＝ 600000（上限很短時寧可讓排程上限去截斷，不讓每段都因預算為負而不開工）；`limitMin` 須為非負數（數字字串亦收），否則拋 `invalid limitMin: must be a non-negative number (minutes)`；`opt` 非物件視為 `{}`，無效之 `marginMs`（非負數）／`floorMs`（正數）用預設（數字字串亦收）。
 - `parseIsoDuration` 時、分、秒三段皆認（只抓 `PT(\d+)M` 會把 `PT1H30M` 解成 30 分而讓截止靜默走偏）。
 
 ### 各段只經 budgetOf(ctx) 消費剩餘時間
@@ -330,10 +349,10 @@ run: async (ctx) => {
 }
 ```
 
-- `budgetOf(ctx)` 回 `{ expired, remainingMs, shouldStop, capMs, capSeat }`：`remainingMs()` 無截止回 `Infinity`、負值夾 0、非有限值視為無截止；`capMs(ms)` 以剩餘封頂（下限 1，`ms` 非正數視為無要求）。
+- `budgetOf(ctx)` 回 `{ expired, remainingMs, shouldStop, capMs, capSeat }`：`remainingMs()` 無截止回 `Infinity`、負值夾 0、非有限值視為無截止；`capMs(ms)` 以剩餘封頂（下限 1，`ms` 為正數或數字字串才是請求，非正數與無效值視為無要求；無截止原樣回傳 `ms`）。
 - **`capSeat(seat)` 為何用 getter**：回傳席位物件之淺拷貝，並把 `budgetMs` 定義為 getter（可列舉）。工作流（如 w-dispatch-ai）於各席位**開工當下**才展開席位規格（`{...seat}`），getter 在那一刻求值，序列後段席位自然拿到當時之剩餘時間；若在工作流開工時就算成數字，後段席位拿到的是數十分鐘前的值，截止切不到它。無截止或 `seat` 非物件時原樣回傳。本函數只對席位物件做鴨子型別之淺拷貝，不 import w-dispatch-ai。
-- `reserveOf(ctx, reserveMs)`：選配段之子預算，`remainingMs()` ＝ 整輪剩餘 − 保留（不得吃進後段之最低時間），`canStart(minMs)` ＝ 未逾期且剩餘 ≥ `minMs`，`shouldStop(minMs)` ＝ `!canStart`。
-- `reserveMsOf(v, where)`：保留時間之正規化——未給為 `() => 0`；非負有限數 → 常數函數；函數 → 包一層檢查回傳；其餘拋錯，訊息帶 `where` 出處。
+- `reserveOf(ctx, reserveMs)`（`reserveMs` 為非負數，數字字串亦收，未給、0 或無效視為 0）：選配段之子預算，`remainingMs()` ＝ 整輪剩餘 − 保留（不得吃進後段之最低時間），`canStart(minMs)` ＝ 未逾期且剩餘 ≥ `minMs`（`minMs` 為正數或數字字串，無效視為 0），`shouldStop(minMs)` ＝ `!canStart`。
+- `reserveMsOf(v, where)`：保留時間之正規化——未給為 `() => 0`；非負數（數字字串亦收）→ 常數函數；函數 → 包一層檢查回傳（回傳須為非負數，否則呼叫時拋）；其餘拋錯，訊息為 `invalid <where>: must be a non-negative number (milliseconds)`，帶 `where` 出處而不回顯傳入值。
 
 ### 日誌之預設實作
 ```alias
@@ -351,6 +370,16 @@ let pl = definePipeline({ name: '抓取彙整', stages: [ /* ... */ ], log: lg }
 - **兩套方法名**：`log`／`logWarn`／`logError` 與 `info`／`warn`／`error`（同一函數）；`withTag(tag)` 回帶前綴之子記錄器（六個方法），前綴一致才能事後以 grep 逐步驟抽取。
 
 ## Breaking changes
+Stricter, single-source reading of numeric settings, own-key-only key strategies and value-free error messages:
+
+- `keyOf` strategy lookup: names inherited from `Object.prototype` (`'toString'`, `'valueOf'`, `'constructor'`, `'__proto__'`, ...) used to resolve to a built-in function and made every key identical, silently de-duplicating a whole batch; they now throw `ContractError` like any unknown name, and so does a non-string `keyOf` (arrays, wrapper objects, symbols, numbers, booleans; these used to be coerced with `String()`). The message lists the available strategy names and no longer echoes the given value. The keys computed by `raw`, `asis`, `normalized` and `unwrapped` are byte-identical to before.
+- Numeric settings are read in one place (`src/util/numSetting.mjs`). Decimal numeric strings such as `'1000'` are now accepted and converted; `'0x10'`, `Infinity`, `NaN`, wrapper objects and values over the limit are rejected. For definition-time fields (`timeoutMs`, `retries`, `retryDelayMs`, `deadlineMs` of `defineFetcher`, `defineStage`, `definePipeline`) an invalid value now throws `ContractError` (before: `retries` and `retryDelayMs` silently accepted `Infinity`, `1.5` and `'0x10'`; `definePipeline.deadlineMs` silently treated negatives and strings as "no limit"; `defineFetcher.timeoutMs` and `defineStage.timeoutMs` rejected strings and `null`, and now accept a numeric string and treat `null` as not given). For run-time options (`concurrency`, `timeoutMs`, `limit`, `deadlineMs` of `createContext`, `maxTextChars`, `maxItems`, `minTextChars`, `marginMs`, `floorMs`, `reserveMs`) an invalid value falls back to the default, checked once before any work starts. `staleMs` of `acquireLock` and `inspectLock` decides when the lock of another run is taken over, so an invalid value (`0`, a negative number, a fraction, `Infinity`, `'0x10'`, `'2h'`, more than 4294967295) now throws `invalid opt.staleMs: must be a positive integer (milliseconds)` before the lock file is touched, and an `opt` that is not a plain object (an array, a `Map`, a class instance) throws `invalid opt: must be a readable object`; before, both used the default of one hour. `deadlineMsOf(limitMin)` now accepts a numeric string and its error message became `invalid limitMin: must be a non-negative number (minutes)`. `retries` is capped only by the integer range (0 to 4294967295; `'1e9'` is a valid count).
+- Error messages for invalid parameters no longer echo the given value (paths, URLs, data) and follow `invalid <name>: must be <kind>`: `defineFetcher` `role`, `defineStage` `onError`, the numeric fields above, `parseIsoDuration`, `createLogger` `clock` (a clock without `stamp8` used to surface an internal `TypeError`), `openCollection` `path`/`db`/`cl`, the reason of an invalid item URL, and the `strictUnhandled` error of `runListFetch`/`runDetailFetch`. `mapLimit(items, fn, null)` no longer throws a `TypeError`. The messages bound by the lock and log contract (`inspectLock`/`acquireLock`/`createRunLogger`/`createLogger` literals, the lock-busy messages) are unchanged.
+- `openCollection`: `db` and `cl` must now be single path segments, and `path`, `db`, `cl` non-blank strings without NUL. `withCollections` keeps a collection named `'__proto__'`.
+- Execution lock: process liveness is decided by wsemi `isPidAlive`: only `ESRCH` means dead, any other error (including the former `EACCES`) means alive, so an undecidable check no longer lets another run take over a live lock.
+- `opt` argument shape (spec V4): for `inspectLock`, `acquireLock`, `createRunLogger`, `createLogger` and `deadlineMsOf`, an `opt` that is not a plain object (array, class instance, `Map`, an object with an inherited key) is now treated as not given instead of having its properties read; plain objects and `Object.create(null)` objects work as before. The contract messages are unchanged. `opt === null` no longer surfaces an internal `TypeError` from `createContext`, `runPipeline`, `createSeenStore`, `openCollection`, `normalizeItem`, `normalizeItems`, `normalizeContent`, `runListFetch`, `runDetailFetch` and `normalizeUrl`; it is treated as not given (other `opt` values behave as before).
+- `reserveMsOf(v, where)` now accepts a numeric string (`'900000'`), and its error messages became `invalid <where>: must be a non-negative number (milliseconds)` (and `invalid <where> function result: …` for a function that returns an invalid value); the given value is no longer echoed. `'0x10'`, `Infinity`, `NaN`, negatives and non-numeric strings still throw. `budgetOf(ctx).capMs(ms)`, the `budgetMs` of `capSeat(seat)` and `reserveOf(...).canStart(minMs)` accept numeric strings too; non-positive and invalid values still mean "no request" (or 0), and `capMs` still returns `ms` untouched when there is no deadline. Tests of consuming packages that pin the old `reserveMsOf` message text (or treat `'900000'` as invalid) must be updated.
+
 Collection write failures are no longer silent (requires w-orm-lmdb >= 1.0.41 for `replace`):
 
 - `patch(id, fields)`: a single-record failure (`ok` other than `1`, i.e. `ok: 0` in w-orm-lmdb) now throws an `Error` whose message carries `cl`, `id` and the storage layer's `err` text. The collection layer adds no record content to the message, but `err` is passed through verbatim and an encoder error can quote the offending value. Previously the result was dropped and the call looked successful.

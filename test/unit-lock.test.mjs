@@ -96,7 +96,7 @@ describe('unit-lock', function() {
     })
 
     // ── inspectLock:各狀態 ──
-    it('[unit-lock:92] inspectLock:無鎖檔 → none;file 非有效字串拋錯;opt 非物件視為 {}', () => {
+    it('[unit-lock:92] inspectLock:無鎖檔 → none;file 非有效字串拋錯;opt 非一般物件拋錯(讀 K3 例外之 staleMs,規格 §4)', () => {
         const file = `${TMP}/s-none/run.lock`
         const s = inspectLock(file)
         assert.equal(s.state, 'none')
@@ -104,7 +104,8 @@ describe('unit-lock', function() {
         assert.equal(s.ageMs, null)
         assert.equal(s.staleMs, 3_600_000, '取鎖者未給 staleMs 時預設 1 小時')
         assert.equal(s.staleMsFrom, 'caller')
-        assert.equal(inspectLock(file, 'bad-opt').state, 'none')
+        assert.throws(() => inspectLock(file, 'bad-opt'), /^Error: invalid opt: must be a readable object$/)
+        assert.equal(inspectLock(file, null).state, 'none')
         assert.throws(() => inspectLock(''), /inspectLock 需要 file/)
         assert.throws(() => inspectLock(null), /inspectLock 需要 file/)
     })
@@ -194,7 +195,7 @@ describe('unit-lock', function() {
         }
         writeToken(file, { pid: process.ppid, at: Date.now() - 10_000, staleMs: 7 * 24 * 60 * MIN })
         assert.equal(inspectLock(file, { staleMs: 5_000 }).staleMsFrom, 'holder', '恰為 7 天仍採用')
-        const r = acquireLock(file, { staleMs: 'abc' })
+        const r = acquireLock(file, {})
         assert.equal(r.ok, false)
         assert.match(r.message, /陳舊期限 10080 分（持鎖者宣告））$/)
     })
@@ -348,14 +349,17 @@ describe('unit-lock', function() {
         assert.doesNotThrow(() => mine.release(), '鎖檔已不存在時 release 不拋錯')
     })
 
-    it('[unit-util:66] acquireLock:file 非有效字串拋錯;staleMs 非正整數回退預設 3600000', () => {
+    it('[unit-util:66] acquireLock:file 非有效字串拋錯;staleMs 給了而無效、opt 非一般物件皆拋錯且不動既有鎖檔(規格 §11 之心跳失效判定)', () => {
         assert.throws(() => acquireLock(''), /acquireLock 需要 file/)
         assert.throws(() => acquireLock(null), /acquireLock 需要 file/)
         const file = `${TMP_UTIL}/lock4/run.lock`
         fs.mkdirSync(path.dirname(file), { recursive: true })
         fs.writeFileSync(file, JSON.stringify({ pid: process.ppid, at: Date.now() - 10_000 }), 'utf8')
-        assert.equal(acquireLock(file, { staleMs: 'abc' }).ok, false, '無效 staleMs 回退 1 小時:10 秒前之鎖仍有效')
-        assert.equal(acquireLock(file, 'bad-opt').ok, false, 'opt 非物件視為 {}')
+        const before = fs.readFileSync(file, 'utf8')
+        assert.throws(() => acquireLock(file, { staleMs: 'abc' }), /^Error: invalid opt\.staleMs: must be a positive integer \(milliseconds\)$/)
+        assert.throws(() => acquireLock(file, 'bad-opt'), /^Error: invalid opt: must be a readable object$/)
+        assert.equal(fs.readFileSync(file, 'utf8'), before, '拒絕時不接管、不改寫既有鎖檔')
+        assert.equal(acquireLock(file, {}).ok, false, '未給 staleMs 取 1 小時:10 秒前之鎖仍有效')
     })
 
 })

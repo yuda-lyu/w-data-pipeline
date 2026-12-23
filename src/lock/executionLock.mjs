@@ -35,13 +35,14 @@ import fs from 'fs'
 import path from 'path'
 import cint from 'wsemi/src/cint.mjs'
 import isobj from 'wsemi/src/isobj.mjs'
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import ispint from 'wsemi/src/ispint.mjs'
+import chkPath from 'wsemi/src/chkPath.mjs'
+import isPidAlive from 'wsemi/src/isPidAlive.mjs'
 import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
+import { defNum } from '../util/numSetting.mjs'
 
-
-//預設陳舊期限(取鎖者未給 staleMs 時)
-const DEFAULT_STALE_MS = 3600000
 
 //持鎖者宣告值之上限:超過者視為不合理(誤設單位等),退回取鎖者之值,免得一次誤設造成長期阻擋
 const MAX_DECLARED_STALE_MS = 7 * 24 * 3600000
@@ -51,23 +52,6 @@ const EMPTY_GRACE_MS = 2000
 
 //本行程現持有之鎖:正規化路徑 → nonce(同一行程內之互斥依據)
 const HELD = new Map()
-
-
-/**
- * 判斷行程是否存活(送出 signal 0 探測,不影響目標行程)
- *
- * @param {Integer} pid 輸入行程 id 整數
- * @returns {Boolean} 回傳是否存活，存在但無權限(EPERM)亦視為存活
- */
-function pidAlive(pid) {
-    try {
-        process.kill(pid, 0)
-        return true
-    }
-    catch (e) {
-        return e.code === 'EPERM' // 存在但無權限 → 仍視為活著
-    }
-}
 
 
 /**
@@ -83,14 +67,34 @@ function keyOf(file) {
 
 
 /**
- * 取鎖者之 staleMs(非正整數時回退預設 3600000)
+ * 取鎖者之 opt: 未給(undefined、null)視為 {}; 非一般物件即拒絕(規格〈輸入參數之檢測機制〉§4: 讀 K3 例外之鍵之函數拒非一般物件之 opt)
  *
- * @param {Object} opt 輸入設定物件(呼叫端已確認為物件)
+ * @param {*} opt 輸入設定物件
+ * @returns {Object} 回傳設定物件
+ * @throws {Error} opt 非一般物件時拋出 'invalid opt: must be a readable object'
+ */
+function optOf(opt) {
+    if (opt === undefined || opt === null) {
+        return {}
+    }
+    if (!isPlainObj(opt)) {
+        throw new Error('invalid opt: must be a readable object')
+    }
+    return opt
+}
+
+
+/**
+ * 取鎖者之 staleMs(未給取預設 3600000; 數值設定之判讀集中於 util/numSetting，規則帳本 R9)
+ * why 給了而無效即拒絕而不改用預設: staleMs 決定何時判他人之鎖為陳舊而接管並刪除其鎖檔(規格〈輸入參數之檢測機制〉§11 之心跳失效判定, K3 例外);
+ * 改用預設會在使用端欲延長而寫錯時(如 '2h')以較短之期限接管仍在執行之他人, 使兩條管線同時寫同一份資料
+ *
+ * @param {Object} opt 輸入設定物件(已經 optOf)
  * @returns {Integer} 回傳毫秒數
+ * @throws {Error} 給了而無效時拋出 'invalid opt.staleMs: must be a positive integer (milliseconds)'
  */
 function callerStaleOf(opt) {
-    const v = opt.staleMs ?? null
-    return ispint(v) ? cint(v) : DEFAULT_STALE_MS
+    return defNum(opt.staleMs, 'staleMs', 'opt.staleMs', undefined, Error)
 }
 
 
@@ -102,8 +106,8 @@ function callerStaleOf(opt) {
  * none／corrupt／dead／stale 皆可接管;held／self 不可。陳舊期限以持鎖者宣告之值為準,無宣告值或不合理之值退回 opt.staleMs
  *
  * @param {String} file 輸入鎖檔路徑字串
- * @param {Object} [opt={}] 輸入設定物件
- * @param {Integer} [opt.staleMs=3600000] 輸入持鎖者未宣告陳舊期限時所用之毫秒數正整數
+ * @param {Object} [opt={}] 輸入設定物件(須為一般物件;陣列、類別實例、Map 等視為未給)
+ * @param {Integer} [opt.staleMs=3600000] 輸入持鎖者未宣告陳舊期限時所用之毫秒數正整數(數字字串亦收;無效視為未給)
  * @returns {Object} 回傳 { state, pid, at, ageMs, staleMs, staleMsFrom:'holder'|'caller', alive, clockSkew, self }；
  *   無鎖檔時 pid／at／ageMs／alive 為 null；clockSkew 為 true 表示鎖時刻在未來(時鐘回撥),此時 ageMs 以 0 計
  * @throws {Error} file 非有效字串時拋出
@@ -116,13 +120,11 @@ function callerStaleOf(opt) {
  */
 export function inspectLock(file, opt = {}) {
 
-    //check
-    if (!isestr(file)) {
+    //check(路徑之判定取 wsemi chkPath：非空字串且不含 NUL;訊息為 R5 既定字面值，不改)
+    if (chkPath(file, 'file') !== '') {
         throw new Error('inspectLock 需要 file（鎖檔路徑字串）')
     }
-    if (!isobj(opt)) {
-        opt = {}
-    }
+    opt = optOf(opt)
 
     const base = { state: 'none', pid: null, at: null, ageMs: null, staleMs: callerStaleOf(opt), staleMsFrom: 'caller', alive: null, clockSkew: false, self: false }
     let st = null
@@ -160,7 +162,7 @@ export function inspectLock(file, opt = {}) {
         const self = isestr(tok.nonce) && HELD.get(keyOf(file)) === tok.nonce
         return self ? { ...info, state: 'self', alive: true, self: true } : { ...info, state: 'dead', alive: false }
     }
-    const alive = pidAlive(tok.pid)
+    const alive = isPidAlive(tok.pid) // 無法判定(無權限、他種錯誤)一律視為存活:不把他行程之鎖誤判為殘留而搶走
     if (!alive) return { ...info, state: 'dead', alive }
     if (ageMs >= info.staleMs) return { ...info, state: 'stale', alive }
     return { ...info, state: 'held', alive }
@@ -188,8 +190,8 @@ function busyMessage(s) {
  * 他人判定時以它為準。release 只刪除自己寫入的那一份鎖檔(被接管後不誤刪他人之鎖)
  *
  * @param {String} file 輸入鎖檔路徑字串，父目錄不存在時自動建立
- * @param {Object} [opt={}] 輸入設定物件
- * @param {Integer} [opt.staleMs=3600000] 輸入陳舊期限毫秒數正整數(本次持鎖之宣告值；判定他人無宣告值之鎖檔時亦以此為準)，預設3600000(1小時)
+ * @param {Object} [opt={}] 輸入設定物件(須為一般物件;陣列、類別實例、Map 等視為未給)
+ * @param {Integer} [opt.staleMs=3600000] 輸入陳舊期限毫秒數正整數(數字字串亦收;無效視為未給;本次持鎖之宣告值；判定他人無宣告值之鎖檔時亦以此為準)，預設3600000(1小時)
  * @returns {Object} 回傳結果物件，取得時為 { ok:true, message:'', release:Function }，被占用時為 { ok:false, message:String }
  * @throws {Error} file 非有效字串時拋出
  * @example
@@ -214,13 +216,11 @@ function busyMessage(s) {
  */
 export function acquireLock(file, opt = {}) {
 
-    //check
-    if (!isestr(file)) {
+    //check(路徑之判定取 wsemi chkPath：非空字串且不含 NUL;訊息為 R5 既定字面值，不改)
+    if (chkPath(file, 'file') !== '') {
         throw new Error('acquireLock 需要 file（鎖檔路徑字串）')
     }
-    if (!isobj(opt)) {
-        opt = {}
-    }
+    opt = optOf(opt)
 
     const staleMs = callerStaleOf(opt)
     const key = keyOf(file)

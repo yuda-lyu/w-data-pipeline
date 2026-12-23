@@ -15,6 +15,7 @@ const DEFAULT_DROP_PARAMS = /^(utm_|fbclid|gclid|ref|ref_src|source)/i
  * @returns {string}
  */
 export function normalizeUrl(url, opt = {}) {
+    if (opt === null) opt = {} // null 視同未給(規格 V4;原洩內部 TypeError)
     const dropParams = opt.dropParams || DEFAULT_DROP_PARAMS
     try {
         const u = new URL(String(url).trim())

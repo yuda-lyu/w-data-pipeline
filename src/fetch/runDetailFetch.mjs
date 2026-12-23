@@ -2,6 +2,7 @@ import { mapLimit } from '../util/mapLimit.mjs'
 import { isTimeoutError, ContractError } from '../core/errors.mjs'
 import { normalizeLogger } from '../util/logger.mjs'
 import { oneline } from '../util/oneline.mjs'
+import { readNum } from '../util/numSetting.mjs'
 import { normalizeContent } from './itemContract.mjs'
 import { attemptFetch } from './attemptFetch.mjs'
 
@@ -25,26 +26,32 @@ import { attemptFetch } from './attemptFetch.mjs'
  * @param {object} opt.registry        createFetcherRegistry 之產出
  * @param {object} [opt.ctx]
  * @param {object} [opt.log]
- * @param {number} [opt.concurrency=1] 併發（對同一站台請保守）
- * @param {number} [opt.timeoutMs]     全域單次上限（抓取器自身宣告者優先）
- * @param {number} [opt.minTextChars]  正文低於此字數即判失敗（空殼頁防護）
+ * @param {number} [opt.concurrency=1] 併發（正整數，對同一站台請保守；數字字串亦收；給了而無效者視同未給＝1，於開工前判一次）
+ * @param {number} [opt.timeoutMs]     全域單次上限（毫秒，0～2147483647 之整數，0＝不設限；抓取器自身宣告者優先；
+ *                                     數字字串亦收；給了而無效者視同未給，於開工前判一次）
+ * @param {number} [opt.minTextChars]  正文低於此字數即判失敗（空殼頁防護；非負整數，給了而無效者視同未給＝1）
  * @param {boolean} [opt.strictUnhandled=true] 有項目無抓取器可處理時，於開工前整批拋
- *        ContractError（false 則將該項記為失敗並續跑其他項）
+ *        ContractError（訊息只列項目之索引與已註冊之抓取器，不含標題與網址；false 則將該項記為失敗並續跑其他項）
  * @param {Function} [opt.onItem]  ((r)=>void)     每項結束時回調（供呼叫端寫回 status／fetchTries）
  * @returns {Promise<{results:Array, stats:object}>}
  */
 export async function runDetailFetch(opt = {}) {
+    if (opt === null) opt = {} // null 視同未給(規格 V4;原洩內部 TypeError)
     const log = normalizeLogger(opt.log)
     const { registry, ctx } = opt
     const items = Array.isArray(opt.items) ? opt.items : []
+    // 數值選項之判讀集中於 util/numSetting（規則帳本 R9）：開工前判一次，給了而無效者視同未給（K3）
+    const globalLimit = readNum(opt.concurrency, 'concurrency')
+    const globalTimeoutMs = readNum(opt.timeoutMs, 'timeoutMs')
 
     // 抓取器解析前置：設定錯誤（kind 沒對到、指名不存在）不進 mapLimit，
     // 於開工前整批 fail loud——理由同 runListFetch（攤平會讓 strictUnhandled 名不符實）
     const resolved = items.map((item) => ({ item, fetcher: registry.resolve('detail', item, ctx) }))
     const unhandled = resolved.filter((x) => !x.fetcher)
     if (unhandled.length && opt.strictUnhandled !== false) {
-        const names = unhandled.map((x) => oneline(x.item?.title || x.item?.url, 40))
-        throw new ContractError(`有 ${unhandled.length} 個項目無可用內文抓取器：${names.join('、')}（已註冊：${registry.label()}）`)
+        // 只列索引，不列標題／網址：那是資料，不進錯誤訊息（V20）
+        const at = resolved.flatMap((x, i) => (x.fetcher ? [] : [i]))
+        throw new ContractError(`invalid opt.items: every item must be handled by a registered detail fetcher (unhandled index: ${at.join(', ')}; registered: ${registry.label()})`)
     }
 
     const settled = await mapLimit(resolved, async ({ item, fetcher }) => {
@@ -55,7 +62,7 @@ export async function runDetailFetch(opt = {}) {
             return { item, fetcherId: '', ok: false, reason: 'no-fetcher', message: msg, text: '', title: '', links: [], contentLength: 0 }
         }
 
-        const timeoutMs = fetcher.timeoutMs || opt.timeoutMs || 0
+        const timeoutMs = fetcher.timeoutMs || globalTimeoutMs
         let raw
         try {
             raw = await attemptFetch(fetcher, item, ctx, timeoutMs)
@@ -81,7 +88,7 @@ export async function runDetailFetch(opt = {}) {
         })
         return { item, fetcherId: fetcher.id, ...c }
     }, {
-        limit: Math.max(1, Number(opt.concurrency) || 1),
+        limit: globalLimit,
         // 【async 且被 mapLimit await】onItem 的實務用途是把該篇結果寫回資料庫
         //（status／fetchTries／text），全是非同步 I/O。不等它完成就回傳，
         // 呼叫端接著關閉集合時會與這些寫入競態。

@@ -7,15 +7,17 @@ import { parseIsoDuration, deadlineMsOf, DEADLINE_MARGIN_MS, DEADLINE_FLOOR_MS }
 
 describe('unit-deadline', function() {
 
-    it('[unit-deadline:9] parseIsoDuration:時、分、秒三段皆認(PT1H30M 不可解成 30 分);寫錯即拋錯且訊息含原值', () => {
+    it('[unit-deadline:9] parseIsoDuration:時、分、秒三段皆認(PT1H30M 不可解成 30 分);寫錯即拋錯,訊息為 V19 形式且不含原值', () => {
         assert.equal(parseIsoDuration('PT20M'), 20)
         assert.equal(parseIsoDuration('PT55M'), 55)
         assert.equal(parseIsoDuration('PT1H30M'), 90)
         assert.equal(parseIsoDuration('PT90S'), 1.5)
         assert.equal(parseIsoDuration('PT2H'), 120)
         for (const bad of ['', 'PT', '20M', 'P1D', 'PT1.5M', 'pt20m', null, undefined, 20]) {
-            assert.throws(() => parseIsoDuration(bad), /須為 ISO-8601 時距（如 PT55M、PT1H30M），收到：/, JSON.stringify(bad))
+            assert.throws(() => parseIsoDuration(bad), /^Error: invalid duration: must be an ISO-8601 duration/, JSON.stringify(bad))
         }
+        //V20:傳入值不回顯(以不會與固定詞彙相撞之值驗)
+        assert.throws(() => parseIsoDuration('ZZ-secret-ZZ'), (e) => e instanceof Error && !e.message.includes('ZZ-secret-ZZ'))
     })
 
     it('[unit-deadline:20] deadlineMsOf:截止＝max(下限 10 分, 上限 − 6 分);整數分鐘之代表值', () => {
@@ -44,10 +46,11 @@ describe('unit-deadline', function() {
         assert.equal(deadlineMsOf(20, null), 840_000)
     })
 
-    it('[unit-deadline:46] deadlineMsOf:limitMin 非非負有限數即拋錯', () => {
-        for (const bad of [-1, NaN, Infinity, '20', null, undefined]) {
-            assert.throws(() => deadlineMsOf(bad), /deadlineMsOf 需要非負之排程上限分鐘數/, String(bad))
+    it('[unit-deadline:46] deadlineMsOf:limitMin 非非負有限數即拋錯(V19 訊息、不回顯原值);十進位數字字串收下並轉為數字(K7)', () => {
+        for (const bad of [-1, NaN, Infinity, '0x10', 'abc', '', [], {}, null, undefined]) {
+            assert.throws(() => deadlineMsOf(bad), /^Error: invalid limitMin: must be a non-negative number \(minutes\)$/, String(bad))
         }
+        assert.equal(deadlineMsOf('20'), deadlineMsOf(20), '數字字串 → 同數字')
     })
 
 })

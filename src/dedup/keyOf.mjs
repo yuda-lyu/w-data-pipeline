@@ -52,18 +52,22 @@ export const keyStrategies = {
  * （有的以原始網址雜湊、有的以正規化後網址雜湊），設任一全域預設都會逼另一方遷移，
  * 故一律強迫呼叫端明示。
  *
+ * 【只認自有鍵】策略名只在 keyStrategies 之自有鍵中查，不走原型鏈：
+ * 'toString'、'valueOf'、'constructor'、'hasOwnProperty'、'__proto__' 等繼承而來之名稱一律視為未知策略
+ * （過去 'toString' 會被當成策略，使每個項目算出同一個主鍵而靜默全數去重）。
+ * 策略名須為字串；非字串（陣列、包裝物件、Symbol 等）一律視為未知，不再經 String() 轉型。
+ * 訊息只列可用之策略名，不回顯傳入值。
+ *
  * @param {string|Function} keyOf 策略名或自訂函數 (naturalKey, opt) => string
  * @returns {Function} 主鍵策略函數 (naturalKey, opt) => string
  * @throws {ContractError} keyOf 非函數且非已知策略名時拋出（含未指定——keyOf 無預設值）
  */
 export function resolveKeyOf(keyOf) {
     if (typeof keyOf === 'function') return keyOf
-    const name = String(keyOf || '')
-    const f = keyStrategies[name]
-    if (!f) {
-        throw new ContractError(`未知的主鍵策略：${name || '(未指定)'}（可用：${Object.keys(keyStrategies).join('、')}，或傳入自訂函數）`)
+    if (typeof keyOf === 'string' && Object.hasOwn(keyStrategies, keyOf)) {
+        return keyStrategies[keyOf]
     }
-    return f
+    throw new ContractError(`未知的主鍵策略（可用：${Object.keys(keyStrategies).join('、')}，或傳入自訂函數）`)
 }
 
 export default { keyStrategies, resolveKeyOf }

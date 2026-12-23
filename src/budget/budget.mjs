@@ -10,6 +10,8 @@
 //   無截止(ctx 無 remainingMs 或回 Infinity)時原樣回傳,不改行為。
 //   (本件只對席位物件做鴨子型別之淺拷貝與 getter 定義，不 import w-dispatch-ai。)
 
+import { readNum, defNum, needNum } from '../util/numSetting.mjs'
+
 /**
  * 整輪時間預算的單一消費介面:由 ctx 之 remainingMs／expired 衍生出各段共用的封頂與守門函數。
  *
@@ -50,13 +52,14 @@ export function budgetOf(ctx) {
     /**
      * 以剩餘時間封頂一個毫秒預算;無截止時原值回傳
      *
-     * @param {Number} ms 輸入欲請求之毫秒數，非正數視為無要求(改以剩餘時間為上限)
+     * @param {Number} ms 輸入欲請求之毫秒數(數字字串亦收)，非正數與無效值視為無要求(改以剩餘時間為上限)
      * @returns {Number} 回傳封頂後毫秒數(下限 1,無截止時原樣回傳 ms)
      */
     const capMs = (ms) => {
         const r = remainingMs()
         if (!Number.isFinite(r)) return ms
-        return Math.max(1, Math.floor(Math.min(Number.isFinite(ms) && ms > 0 ? ms : r, r)))
+        const want = readNum(ms, 'posMs', 0) // 正數(數字字串亦收)才是請求;其餘視為無要求,改以剩餘為上限
+        return Math.max(1, Math.floor(Math.min(want > 0 ? want : r, r)))
     }
 
     /**
@@ -67,7 +70,8 @@ export function budgetOf(ctx) {
      */
     const capSeat = (seat) => {
         if (!seat || typeof seat !== 'object' || !hasRemaining) return seat
-        const base = Number.isFinite(seat.budgetMs) && seat.budgetMs > 0 ? seat.budgetMs : null
+        const want = readNum(seat.budgetMs, 'posMs', 0)
+        const base = want > 0 ? want : null
         const out = { ...seat }
         Object.defineProperty(out, 'budgetMs', { enumerable: true, configurable: true, get: () => capMs(base ?? remainingMs()) })
         return out
@@ -84,7 +88,7 @@ export function budgetOf(ctx) {
  *   改以呼叫預算封頂,最壞情形由遞補層之 budgetMs 切斷(預算用盡＝skipped,不記失敗)。
  *
  * @param {Object} ctx 輸入管道脈絡(同 budgetOf)
- * @param {Number} reserveMs 輸入保留毫秒數(非負;非有限值或非正數視為 0)
+ * @param {Number} reserveMs 輸入保留毫秒數(非負，數字字串亦收;未給、0 或無效者視為 0)
  * @returns {Object} 回傳 { remainingMs:()=>Number 扣保留後之剩餘(無截止為 Infinity), canStart:(minMs)=>Boolean 剩餘是否 ≥ minMs 且未逾期,
  *   shouldStop:(minMs)=>Boolean 即 !canStart(minMs) }
  * @example
@@ -94,12 +98,12 @@ export function budgetOf(ctx) {
  */
 export function reserveOf(ctx, reserveMs) {
     const base = budgetOf(ctx)
-    const keep = Number.isFinite(reserveMs) && reserveMs > 0 ? reserveMs : 0
+    const keep = readNum(reserveMs, 'ms') // 數值設定之判讀集中於 util/numSetting(規則帳本 R9);無效視為 0(不保留)
     const remainingMs = () => {
         const r = base.remainingMs()
         return Number.isFinite(r) ? Math.max(0, r - keep) : Infinity
     }
-    const canStart = (minMs) => !base.shouldStop() && remainingMs() >= (Number.isFinite(minMs) && minMs > 0 ? minMs : 0)
+    const canStart = (minMs) => !base.shouldStop() && remainingMs() >= readNum(minMs, 'posMs', 0)
     return { remainingMs, canStart, shouldStop: (minMs) => !canStart(minMs) }
 }
 
@@ -107,10 +111,10 @@ export function reserveOf(ctx, reserveMs) {
  * 保留時間之取值器(各選配段之 opt.reserveMs 與組裝者之每輪依賴 deps.reserveMs 同經此一份規則):毫秒數或 (ctx) => 毫秒數 → (ctx) => 毫秒數。
  *   未給(undefined／null)＝0(不保留)。保留多少屬組裝者(跨工作之時間分配),各段不讀他工作之設定。
  *
- * @param {*} v 輸入保留時間:非負有限數、或 (ctx) => 非負毫秒數;未給為 0
+ * @param {*} v 輸入保留時間:非負數(數字字串亦收)、或 (ctx) => 非負毫秒數;未給為 0
  * @param {String} [where='reserveMs'] 輸入值之出處(錯誤訊息用，如 'stageRetag 之 opt.reserveMs')
  * @returns {Function} 回傳 (ctx) => 非負毫秒數
- * @throws {Error} v 給了而非非負有限數亦非函數時拋出;函數回傳非非負有限數時,呼叫時拋出
+ * @throws {Error} v 給了而非非負數(含 Infinity、NaN、'0x10'、非數字字串)亦非函數時拋出(訊息不含傳入值);函數回傳非非負數時,呼叫時拋出
  * @example
  * console.log(reserveMsOf(900000)(null), reserveMsOf(undefined)(null), reserveMsOf((ctx) => ctx.n * 2)({ n: 5 }))
  * // => 900000 0 10
@@ -118,14 +122,10 @@ export function reserveOf(ctx, reserveMs) {
 export function reserveMsOf(v, where = 'reserveMs') {
     if (v === undefined || v === null) return () => 0
     if (typeof v === 'function') {
-        return (ctx) => {
-            const ms = v(ctx)
-            if (!(Number.isFinite(ms) && ms >= 0)) throw new Error(`${where} 函數須回傳非負毫秒數，收到 ${String(ms)}`)
-            return ms
-        }
+        return (ctx) => needNum(v(ctx), 'ms', `${where} function result`, Error)
     }
-    if (Number.isFinite(v) && v >= 0) return () => v
-    throw new Error(`${where} 須為非負毫秒數或 (ctx) => 毫秒數，收到 ${String(v)}`)
+    const ms = defNum(v, 'ms', where, 0, Error) // 非函數:非負數(數字字串亦收),無效即拋(不回顯傳入值)
+    return () => ms
 }
 
 export default budgetOf

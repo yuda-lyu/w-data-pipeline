@@ -2,6 +2,7 @@ import { mapLimit } from '../util/mapLimit.mjs'
 import { isTimeoutError, ContractError } from '../core/errors.mjs'
 import { normalizeLogger } from '../util/logger.mjs'
 import { oneline } from '../util/oneline.mjs'
+import { readNum } from '../util/numSetting.mjs'
 import { normalizeItems } from './itemContract.mjs'
 import { attemptFetch } from './attemptFetch.mjs'
 
@@ -22,8 +23,9 @@ import { attemptFetch } from './attemptFetch.mjs'
  * @param {object} [opt.seen]          createSeenStore 之產出；給了才會做「已抓過就不放行」
  * @param {object} [opt.ctx]           傳給抓取函數的第二參數（管道脈絡）
  * @param {object} [opt.log]
- * @param {number} [opt.concurrency=1] 併發來源數（對同一站台請保守）
- * @param {number} [opt.timeoutMs]     全域單次抓取上限（抓取器自身宣告者優先）
+ * @param {number} [opt.concurrency=1] 併發來源數（正整數，對同一站台請保守；數字字串亦收；給了而無效者視同未給＝1，於開工前判一次）
+ * @param {number} [opt.timeoutMs]     全域單次抓取上限（毫秒，0～2147483647 之整數，0＝不設限；抓取器自身宣告者優先；
+ *                                     數字字串亦收；給了而無效者視同未給，於開工前判一次）
  * @param {object} [opt.contract]      契約參數：maxItems／maxTextChars／unwrap／unwrapRules／normalizeUrlOpt
  * @param {object} [opt.identity]      身分定義；未給則沿用 seen.identity。
  *                                     契約層與檢測層共用同一份，兩邊才會算出同一組主鍵。
@@ -36,17 +38,20 @@ import { attemptFetch } from './attemptFetch.mjs'
  * @param {Function} [opt.toRecord]  ((item, meta)=>object) 入庫前的記錄轉換（補 status／collectedAt 等業務欄位）；
  *                                     meta 帶 { id, source, fetcher }
  * @param {boolean} [opt.strictUnhandled=true] 有來源無抓取器可處理時，於開工前整批拋
- *        ContractError（false 則將該來源記為失敗並續跑其他來源）
+ *        ContractError（訊息只列來源之索引與已註冊之抓取器，不含來源名稱與網址；false 則將該來源記為失敗並續跑其他來源）
  * @param {Function} [opt.onSource]  ((r)=>void)   每個來源結束時的回調（供呼叫端更新來源統計）
  * @returns {Promise<{results:Array, stats:object, fresh:Array}>} results 為逐來源結果；
  *     stats 為總計（sources／ok／failed／items／filtered／fresh／dup／invalid）；
  *     fresh 為本輪實際入庫的新記錄（已含主鍵 id），可直接接下游
  */
 export async function runListFetch(opt = {}) {
+    if (opt === null) opt = {} // null 視同未給(規格 V4;原洩內部 TypeError)
     const log = normalizeLogger(opt.log)
     const { registry, seen, ctx } = opt
     const sources = Array.isArray(opt.sources) ? opt.sources : []
-    const globalLimit = Math.max(1, Number(opt.concurrency) || 1)
+    // 數值選項之判讀集中於 util/numSetting（規則帳本 R9）：開工前判一次，給了而無效者視同未給（K3）
+    const globalLimit = readNum(opt.concurrency, 'concurrency')
+    const globalTimeoutMs = readNum(opt.timeoutMs, 'timeoutMs')
     // 身分定義優先取自 seen——契約層的批內去重與檢測層的入庫判定必須同一份，
     // 各自算會讓兩邊擋掉的不是同一批（見 dedup/identity.mjs）
     const identity = opt.identity || seen?.identity || null
@@ -61,8 +66,9 @@ export async function runListFetch(opt = {}) {
     const resolved = sources.map((src) => ({ src, fetcher: registry.resolve('list', src, ctx) }))
     const unhandled = resolved.filter((x) => !x.fetcher)
     if (unhandled.length && opt.strictUnhandled !== false) {
-        const names = unhandled.map((x) => x.src?.name || x.src?.url || x.src?.id || '未命名來源')
-        throw new ContractError(`有 ${unhandled.length} 個來源無可用抓取器：${names.join('、')}（已註冊：${registry.label()}）`)
+        // 只列索引，不列來源名稱／網址：那是資料，不進錯誤訊息（V20）
+        const at = resolved.flatMap((x, i) => (x.fetcher ? [] : [i]))
+        throw new ContractError(`invalid opt.sources: every source must be handled by a registered fetcher (unhandled index: ${at.join(', ')}; registered: ${registry.label()})`)
     }
 
     const results = await mapLimit(resolved, async ({ src, fetcher }) => {
@@ -74,7 +80,7 @@ export async function runListFetch(opt = {}) {
             return { source: src, fetcherId: '', ok: false, reason: 'no-fetcher', message: msg, items: [], fresh: [], dupCount: 0, invalid: [], filtered: 0 }
         }
 
-        const timeoutMs = fetcher.timeoutMs || opt.timeoutMs || 0
+        const timeoutMs = fetcher.timeoutMs || globalTimeoutMs
         let raw
         try {
             raw = await attemptFetch(fetcher, src, ctx, timeoutMs)

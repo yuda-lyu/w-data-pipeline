@@ -1,3 +1,4 @@
+import chkPath from 'wsemi/src/chkPath.mjs'
 import { ContractError } from '../core/errors.mjs'
 
 /** LMDB key 的安全上限（lmdb-js 預設 maxKeySize 1978 bytes，取保守值） */
@@ -137,12 +138,15 @@ async function assertMergeFalse(WOrm, path, db) {
  * @returns {object} 集合物件：{ cl, raw, select, get, insertNew, patch, replace, del, count, close }
  */
 export function openCollection(opt = {}) {
+    if (opt === null) opt = {} // null 視同未給(規格 V4;原洩內部 TypeError)
     const { WOrm, path, db, cl } = opt
-    const bad = (v) => typeof v !== 'string' || v.trim() === ''
     if (typeof WOrm !== 'function') throw new ContractError(`openCollection 的 WOrm（ORM 建構函數）必填，請注入 w-orm-lmdb 之 WOrm 或相容實作`)
-    if (bad(path)) throw new ContractError(`openCollection 的 path（LMDB 資料夾）必填且不可為空，收到：${JSON.stringify(path)}`)
-    if (bad(db)) throw new ContractError(`openCollection 的 db（資料庫名）必填且不可為空，收到：${JSON.stringify(db)}（省略會落到套件預設的 'worm'，等同開到空庫）`)
-    if (bad(cl)) throw new ContractError(`openCollection 的 cl（集合名）必填且不可為空，收到：${JSON.stringify(cl)}`)
+    // path／db／cl 之判定集中取 wsemi chkPath(非空白字串；db／cl 另須為單一路徑段)，訊息為 V19 之 `invalid <name>: must be …`，不回顯傳入值
+    // （省略 db 會落到套件預設的 'worm'、省略 cl 落到 'test'，等同開到空庫，故一律拒收）
+    for (const [v, name, segment] of [[path, 'opt.path', false], [db, 'opt.db', true], [cl, 'opt.cl', true]]) {
+        const msg = chkPath(v, name, { nonBlank: true, segment })
+        if (msg !== '') throw new ContractError(msg)
+    }
     if (cl === PROBE_CL) throw new ContractError(`openCollection 的 cl 不可為保留名 ${PROBE_CL}（replace 自檢探針集合專用，共用會讓探針記錄混入業務集合）`)
     // autoGenPk:false —— 主鍵一律由呼叫端自備（見上方「主鍵設計」）
     const wo = WOrm({ url: path, db, cl, autoGenPk: false })
@@ -258,7 +262,15 @@ export function openCollection(opt = {}) {
 export async function withCollections(opt, fn) {
     const cols = {}
     const names = Object.keys(opt.cls || {})
-    for (const n of names) cols[n] = openCollection({ WOrm: opt.WOrm, path: opt.path, db: opt.db, cl: opt.cls[n] })
+    // 對外名稱來自呼叫端:以 defineProperty 建自有鍵，'__proto__' 等名稱不會被當成改原型之賦值而遺失
+    for (const n of names) {
+        Object.defineProperty(cols, n, {
+            value: openCollection({ WOrm: opt.WOrm, path: opt.path, db: opt.db, cl: opt.cls[n] }),
+            enumerable: true,
+            writable: true,
+            configurable: true,
+        })
+    }
     try {
         return await fn(cols)
     }

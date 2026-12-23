@@ -1,4 +1,5 @@
 import { normalizeUrl, unwrapRedirectUrl, isHttpUrl, DEFAULT_UNWRAP_RULES } from '../util/normalizeUrl.mjs'
+import { readNum } from '../util/numSetting.mjs'
 
 /** 轉字串並修剪；null／undefined → 空字串（下游一律可安全 .slice） */
 const str = (v) => (v == null ? '' : String(v)).trim()
@@ -29,10 +30,11 @@ const str = (v) => (v == null ? '' : String(v)).trim()
  * @param {boolean} [opt.unwrap]    false 則不解轉址（預設解）
  * @param {Array} [opt.unwrapRules]
  * @param {object} [opt.normalizeUrlOpt]
- * @param {number} [opt.maxTextChars]
+ * @param {number} [opt.maxTextChars] summary／text 之截斷字數（非負整數，數字字串亦收；0、未給或無效者視同未給＝不截斷）
  * @returns {{ok:true, item:object}|{ok:false, reason:string, raw:any}}
  */
 export function normalizeItem(raw, opt = {}) {
+    if (opt === null) opt = {} // null 視同未給(規格 V4;原洩內部 TypeError)
     if (!raw || typeof raw !== 'object') return { ok: false, reason: '項目非物件', raw }
 
     const key = str(raw.key)
@@ -40,7 +42,8 @@ export function normalizeItem(raw, opt = {}) {
     if (!key && !url) return { ok: false, reason: '缺少 key 與 url（無法識別）', raw }
 
     // url 存在就必須可抓；非 http(s) 的自訂識別請改用 key 欄位，不要塞進 url
-    if (url && !isHttpUrl(url)) return { ok: false, reason: `url 非 http(s)：${url.slice(0, 80)}`, raw }
+    // 原因字串不含網址本身（那是資料，V20）；raw 仍原樣帶回供呼叫端自行檢視
+    if (url && !isHttpUrl(url)) return { ok: false, reason: 'invalid url: must be an http or https URL', raw }
 
     // 解轉址再正規化。順序不可調換：反了會用轉址網址當去重依據，
     // 同一篇文章從不同入口（不同查詢關鍵字）進來會被當成兩筆
@@ -50,7 +53,8 @@ export function normalizeItem(raw, opt = {}) {
         canonicalUrl = normalizeUrl(unwrapped, opt.normalizeUrlOpt)
     }
 
-    const maxText = Number.isFinite(opt.maxTextChars) ? opt.maxTextChars : 0
+    // 數值選項之判讀集中於 util/numSetting（規則帳本 R9）：給了而無效者視同未給（K3）
+    const maxText = readNum(opt.maxTextChars, 'count')
     const clamp = (s) => (maxText > 0 ? s.slice(0, maxText) : s)
     const src = opt.source || {}
 
@@ -106,11 +110,12 @@ export function normalizeItem(raw, opt = {}) {
  *   要記警告還是忽略——但一定看得見，不靜默丟棄。
  *
  * @param {any} rawItems 抓取函數的回傳值（必須是陣列）
- * @param {object} [opt] 同 normalizeItem，另加 maxItems
+ * @param {object} [opt] 同 normalizeItem，另加 maxItems（批次上限，非負整數，數字字串亦收；0、未給或無效者視同未給＝不截斷）
  * @returns {{items:Array, invalid:Array<{reason:string, raw:any}>, dupInBatch:number}}
  * @throws {TypeError} 回傳值非陣列——這是抓取器實作錯誤，不可當成「這次沒抓到」
  */
 export function normalizeItems(rawItems, opt = {}) {
+    if (opt === null) opt = {} // null 視同未給(規格 V4;原洩內部 TypeError)
     if (!Array.isArray(rawItems)) {
         throw new TypeError(`抓取器[${opt.fetcherId || '?'}] 必須回傳陣列，實得 ${rawItems === null ? 'null' : typeof rawItems}`)
     }
@@ -136,7 +141,7 @@ export function normalizeItems(rawItems, opt = {}) {
         items.push(r.item)
     }
 
-    const maxItems = Number.isFinite(opt.maxItems) && opt.maxItems > 0 ? opt.maxItems : 0
+    const maxItems = readNum(opt.maxItems, 'count')
     return { items: maxItems ? items.slice(0, maxItems) : items, invalid, dupInBatch }
 }
 
@@ -158,12 +163,13 @@ export function normalizeItems(rawItems, opt = {}) {
  *
  * @param {any} raw
  * @param {{minTextChars:number, fetcherId:string}} [opt]
- *   minTextChars 未給時門檻為 1——「成功但空正文且無連結」對補抓內文而言沒有意義，
+ *   minTextChars 為非負整數（數字字串亦收），未給或無效時門檻為 1——「成功但空正文且無連結」對補抓內文而言沒有意義，
  *   若預設 0 會讓 {ok:true} 空手而回也判成功，呼叫端據此把空字串寫進資料庫。
  * @returns {{ok:boolean, text:string, title:string, links:Array<{url:string,text:string}>,
  *   contentLength:number, reason:string, message:string, extra:object}}
  */
 export function normalizeContent(raw, opt = {}) {
+    if (opt === null) opt = {} // null 視同未給(規格 V4;原洩內部 TypeError)
     if (!raw || typeof raw !== 'object') {
         return { ok: false, text: '', title: '', links: [], contentLength: 0, reason: 'bad-return', message: `抓取器[${opt.fetcherId || '?'}] 回傳非物件`, extra: {} }
     }
@@ -193,7 +199,7 @@ export function normalizeContent(raw, opt = {}) {
     // 抓回 200 但正文只剩導覽列殘骸，是反爬蟲空殼頁的典型樣態；
     // 判為失敗才能觸發呼叫端的退路（改用 feed 內文／換抓取器／記重試次數）。
     // 有連結產物時不受此門檻約束（彙整貼文的正文本來就無關緊要）。
-    const minChars = Number.isFinite(opt.minTextChars) ? opt.minTextChars : 1
+    const minChars = readNum(opt.minTextChars, 'count', 1)
     if (text.length < minChars && links.length === 0) {
         return { ok: false, text, title, links: [], contentLength: text.length, reason: 'too-short', message: `正文 ${text.length} 字，低於門檻 ${minChars}，且無連結產物`, extra }
     }

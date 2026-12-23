@@ -1,4 +1,5 @@
 import pmTimeout from 'wsemi/src/pmTimeout.mjs'
+import delay from 'wsemi/src/delay.mjs'
 import { isTimeoutError } from '../core/errors.mjs'
 
 /**
@@ -37,7 +38,7 @@ export async function attemptFetch(fetcher, target, ctx, timeoutMs) {
             if (isTimeoutError(e)) ac.abort()
             last = e
             if (i < fetcher.retries && fetcher.retryDelayMs > 0) {
-                await new Promise((resolve) => setTimeout(resolve, fetcher.retryDelayMs))
+                await delay(fetcher.retryDelayMs) // retryDelayMs 已由 defineFetcher 於定義期驗為 0～2147483647 之整數(規則帳本 R9)
             }
         }
     }

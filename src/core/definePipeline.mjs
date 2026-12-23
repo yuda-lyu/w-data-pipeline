@@ -4,6 +4,7 @@ import { ContractError, StageError, PipelineError, isTimeoutError } from './erro
 import { createContext } from './context.mjs'
 import { normalizeLogger } from '../util/logger.mjs'
 import { oneline } from '../util/oneline.mjs'
+import { defNum } from '../util/numSetting.mjs'
 
 /** 是否為 defineStage／definePipeline 產出的可執行單元 */
 function isRunnable(x) {
@@ -41,7 +42,8 @@ function isRunnable(x) {
  * @param {object} [spec.log]                      logger（{info,warn,error}）；未給則由父脈絡繼承；
  *                                                 預設實作可用 createLogger／createRunLogger
  * @param {object} [spec.deps]                     本管道專屬相依（會覆蓋父脈絡的同名鍵）
- * @param {number} [spec.deadlineMs]               本管道的軟性時間預算；由排程上限推導可用 deadlineMsOf
+ * @param {number} [spec.deadlineMs]               本管道的軟性時間預算（毫秒，非負整數，0 或未給＝本管道自身不設限，仍繼承父管道之剩餘）；
+ *                                                 由排程上限推導可用 deadlineMsOf
  * @param {{acquire:Function}|Function} [spec.lock] 執行鎖；acquire() 回 { ok, message, release }；
  *                                                 預設實作可用 () => acquireLock(file, { staleMs })
  * @param {Function} [spec.onStart]  ((ctx)=>void)             起始日誌鉤子（不給則印預設行）
@@ -52,9 +54,11 @@ function isRunnable(x) {
  * @param {'abort'|'continue'} [spec.onError]
  * @param {boolean} [spec.always]
  * @param {Function} [spec.when]  ((ctx)=>boolean)
- * @param {number} [spec.timeoutMs]
+ * @param {number} [spec.timeoutMs]                作為階段時之硬上限（毫秒，0～2147483647 之整數，0＝不設限）
  * @returns {object} 管道物件：{ name, stages, run, onError, always, when, timeoutMs, summary }；
  *     run(ctx) 作為父管道之階段執行（失敗拋 PipelineError），頂層執行請用 runPipeline
+ * @throws {ContractError} 缺 name、stages 非非空陣列、階段名重複，或 deadlineMs／timeoutMs 給了而非有效整數
+ *   （數字字串收下並轉為數字；Infinity、NaN、小數、負數、'0x10'、逾上限者拋，訊息 invalid <名稱>: must be …，不含傳入值）時拋出
  */
 export function definePipeline(spec) {
     const name = String(spec?.name || '').trim()
@@ -62,6 +66,11 @@ export function definePipeline(spec) {
     if (!Array.isArray(spec.stages) || spec.stages.length === 0) {
         throw new ContractError(`管道[${name}] 的 stages 必須是非空陣列`)
     }
+
+    // 數值設定之判讀集中於 util/numSetting（規則帳本 R9）：定義期給了而無效即拋
+    const deadlineMs = defNum(spec.deadlineMs, 'deadlineMs', `pipeline[${name}].deadlineMs`)
+    const timeoutMs = defNum(spec.timeoutMs, 'timeoutMs', `pipeline[${name}].timeoutMs`)
+    const own = deadlineMs > 0 ? deadlineMs : Infinity
 
     // 允許直接寫 spec 物件（省去每段都包一層 defineStage），但一律經契約檢查
     const stages = spec.stages.map((s) => (isRunnable(s) ? s : defineStage(s)))
@@ -82,7 +91,6 @@ export function definePipeline(spec) {
     //   內層階段問 remainingMs() 會得到 Infinity 而不做任何收斂，最後被排程硬砍、
     //   當輪成果全數丟失。子管道自訂較短預算則以自訂者為準（可以更嚴，不能更寬）。
         const log = normalizeLogger(spec.log || parentCtx?.log)
-        const own = Number.isFinite(spec.deadlineMs) && spec.deadlineMs > 0 ? spec.deadlineMs : Infinity
         const inherited = parentCtx ? parentCtx.remainingMs() : Infinity
         const budget = Math.min(own, inherited)
         const ctx = createContext({
@@ -281,7 +289,7 @@ export function definePipeline(spec) {
         onError: spec.onError === 'continue' ? 'continue' : 'abort',
         always: !!spec.always,
         when: spec.when || null,
-        timeoutMs: Number.isFinite(spec.timeoutMs) ? spec.timeoutMs : 0,
+        timeoutMs,
         summary: spec.summary || ((r) => `${r.stages.filter((x) => x.status === 'ok').length}/${r.stages.length} 段完成`),
 
         /**
@@ -327,6 +335,7 @@ export function definePipeline(spec) {
  */
 export async function runPipeline(pipeline, opt = {}) {
     if (!isRunnable(pipeline)) throw new ContractError('runPipeline 需要 definePipeline／defineStage 的產出')
+    if (opt === null) opt = {} // null 視同未給(規格 V4;原洩內部 TypeError)
     const root = createContext({ ...opt, log: normalizeLogger(opt.log) })
     // 走 __execute 而非 run：頂層要 report 不要例外（見上方說明）。
     // 單一階段（defineStage 之產出）沒有 __execute，仍走 run。

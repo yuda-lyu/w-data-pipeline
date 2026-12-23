@@ -1,4 +1,5 @@
 import { ContractError } from '../core/errors.mjs'
+import { defNum } from '../util/numSetting.mjs'
 
 const ROLES = new Set(['list', 'detail'])
 
@@ -29,29 +30,31 @@ const ROLES = new Set(['list', 'detail'])
  * @param {string[]} [spec.kinds]             處理哪些 target.kind（list 角色比對 source.kind，
  *                                            detail 角色比對 item.kind）
  * @param {Function} [spec.match]  ((target, ctx)=>boolean) 自訂判定；kinds 未命中時才評估
- * @param {number} [spec.timeoutMs]           單次抓取硬上限；未給則用執行時的全域值
- * @param {number} [spec.retries=0]           同一目標的重試次數（不含首次）。抓取器若不處理
+ * @param {number} [spec.timeoutMs]           單次抓取硬上限（毫秒，0～2147483647 之整數，0＝不設限）；未給則用執行時的全域值
+ * @param {number} [spec.retries=0]           同一目標的重試次數（不含首次，非負整數）。抓取器若不處理
  *                                            signal，逾時後的重試會與前次重疊執行，請保守
- * @param {number} [spec.retryDelayMs=0]      重試間隔
+ * @param {number} [spec.retryDelayMs=0]      重試間隔（毫秒，0～2147483647 之整數）
  * @param {object} [spec.contract]            覆寫此抓取器的契約參數（maxItems／maxTextChars／minTextChars…）
  * @returns {object} 正規化後的抓取器：{ id, role, kinds, match, fetch, timeoutMs, retries, retryDelayMs, contract }
+ * @throws {ContractError} 缺 id／fetch、role 非 list／detail、match 非函數、kinds 非陣列，或 timeoutMs／retries／retryDelayMs
+ *   給了而非有效整數（數字字串收下並轉為數字；Infinity、NaN、小數、負數、'0x10'、逾 2147483647 之計時值皆拋，訊息 invalid <名稱>: must be …，不含傳入值）時拋出
  */
 export function defineFetcher(spec) {
     const id = String(spec?.id || '').trim()
     if (!id) throw new ContractError('抓取器缺少 id')
 
     const role = spec.role || 'list'
-    if (!ROLES.has(role)) throw new ContractError(`抓取器[${id}] 的 role 只能是 list／detail，收到：${spec.role}`)
+    if (!ROLES.has(role)) throw new ContractError(`invalid fetcher[${id}].role: must be 'list' or 'detail'`)
     if (typeof spec.fetch !== 'function') throw new ContractError(`抓取器[${id}] 缺少 fetch 函數`)
     if (spec.match !== undefined && typeof spec.match !== 'function') {
         throw new ContractError(`抓取器[${id}] 的 match 必須是函數`)
     }
     const kinds = spec.kinds === undefined ? [] : spec.kinds
     if (!Array.isArray(kinds)) throw new ContractError(`抓取器[${id}] 的 kinds 必須是陣列`)
-    // 非負整數：底層 pmTimeout 對非整數會拋 invalid ms，於定義期擋下才不會跑到一半才爆
-    if (spec.timeoutMs !== undefined && (!Number.isInteger(spec.timeoutMs) || spec.timeoutMs < 0)) {
-        throw new ContractError(`抓取器[${id}] 的 timeoutMs 須為非負整數（0 代表不設限），收到：${spec.timeoutMs}`)
-    }
+    // 數值設定之判讀集中於 util/numSetting（規則帳本 R9）：定義期給了而無效即拋，才不會跑到一半才爆或靜默變成不限／永遠重試
+    const timeoutMs = defNum(spec.timeoutMs, 'timeoutMs', `fetcher[${id}].timeoutMs`)
+    const retries = defNum(spec.retries, 'retries', `fetcher[${id}].retries`)
+    const retryDelayMs = defNum(spec.retryDelayMs, 'retryDelayMs', `fetcher[${id}].retryDelayMs`)
 
     return {
         __kind: 'fetcher',
@@ -60,9 +63,9 @@ export function defineFetcher(spec) {
         kinds: kinds.map(String),
         match: spec.match || null,
         fetch: spec.fetch,
-        timeoutMs: Number.isInteger(spec.timeoutMs) ? spec.timeoutMs : 0,
-        retries: Math.max(0, Number(spec.retries) || 0),
-        retryDelayMs: Math.max(0, Number(spec.retryDelayMs) || 0),
+        timeoutMs,
+        retries,
+        retryDelayMs,
         // 註：不設逐抓取器 concurrency 欄位——runner 未實作該能力，宣告了等於「會說謊的文件」；
         // 併發上限由 runner 的全域 concurrency 控制，真有需求時再於 runner 內建逐抓取器 semaphore。
         contract: spec.contract || {},

@@ -1,3 +1,5 @@
+import { readNum } from './numSetting.mjs'
+
 /**
  * 限併發的逐項處理，單項失敗不影響其他項。
  *
@@ -17,13 +19,15 @@
  *
  * @param {Array} items
  * @param {Function} fn  ((item, index)=>Promise)
- * @param {{limit:number, onSettled:Function}} [opt] onSettled 為 ((r, item, index)=>any)
+ * @param {{limit:number, onSettled:Function}} [opt] limit 為併發數（正整數，數字字串亦收；未給或無效者視同未給＝1）；onSettled 為 ((r, item, index)=>any)
  * @returns {Promise<Array>} 每項為 { ok, value|error, item, index, ms, settledError }；
  *   回傳順序與輸入順序一致（非完成順序），呼叫端可直接 zip 回原陣列
  */
 export async function mapLimit(items, fn, opt = {}) {
     const list = Array.isArray(items) ? items : []
-    const limit = Math.max(1, Number(opt.limit) || 1)
+    // 數值選項之判讀集中於 util/numSetting（規則帳本 R9）：無效者視同未給（K3）
+    const o = opt !== null && typeof opt === 'object' ? opt : {} // 非物件之 opt 視同未給(原 null 會拋內部 TypeError)
+    const limit = readNum(o.limit, 'concurrency')
     const out = new Array(list.length)
     let cursor = 0
 
@@ -40,10 +44,10 @@ export async function mapLimit(items, fn, opt = {}) {
                 r = { ok: false, error, item: list[i], index: i, ms: Date.now() - t0 }
             }
             out[i] = r
-            if (typeof opt.onSettled === 'function') {
+            if (typeof o.onSettled === 'function') {
                 // 必須 await：回調常是持久化寫入，不等它完成就回傳會與呼叫端的關閉流程競態
                 try {
-                    await opt.onSettled(r, list[i], i)
+                    await o.onSettled(r, list[i], i)
                 }
                 catch (e) {
                     r.settledError = e

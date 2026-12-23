@@ -1,3 +1,5 @@
+import { readNum } from '../util/numSetting.mjs'
+
 /**
  * 建立管道執行脈絡：跨階段共享的資料袋、相依注入、以及時間預算。
  *
@@ -16,20 +18,20 @@
  * @param {object} [opt]
  * @param {object} [opt.deps]      相依注入（stores／settings／ai 等，套件不解讀內容）
  * @param {object} [opt.log]       已正規化之 logger
- * @param {number} [opt.deadlineMs] 整條管道的軟性時間預算（毫秒）；未給即不設限
+ * @param {number} [opt.deadlineMs] 整條管道的軟性時間預算（毫秒，非負整數，數字字串亦收）；未給、0 或無效者視同未給（K3），即不設限
  * @param {AbortSignal} [opt.signal]
  * @returns {object} 脈絡物件：{ deps, log, signal, prev, stage, get, set, has, snapshot,
  *     elapsed, remainingMs, expired }
  */
 export function createContext(opt = {}) {
+    if (opt === null) opt = {} // null 視同未給(規格 V4;原洩內部 TypeError)
     // bagMap 供「巢狀管道derive 子脈絡」時共用同一份資料袋——
     // 子管道（＝一個執行階段，如 fetch 段）可有自己的 logger 與時間預算，
     // 但資料必須與父管道相通，否則接力型流程在跨段時會斷掉。
     const bag = opt.bagMap instanceof Map ? opt.bagMap : new Map(Object.entries(opt.bag || {}))
     const startedAt = Date.now()
-    const deadlineAt = Number.isFinite(opt.deadlineMs) && opt.deadlineMs > 0
-        ? startedAt + opt.deadlineMs
-        : null
+    const deadlineMs = readNum(opt.deadlineMs, 'deadlineMs') // 數值設定之判讀集中於 util/numSetting（規則帳本 R9）；執行期選項，無效即視同未給
+    const deadlineAt = deadlineMs > 0 ? startedAt + deadlineMs : null
 
     return {
         deps: opt.deps || {},

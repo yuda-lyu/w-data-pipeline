@@ -1,4 +1,5 @@
 import { ContractError } from './errors.mjs'
+import { defNum } from '../util/numSetting.mjs'
 
 const ON_ERROR = new Set(['abort', 'continue'])
 
@@ -21,9 +22,11 @@ const ON_ERROR = new Set(['abort', 'continue'])
  * @param {'abort'|'continue'} [spec.onError='abort'] 失敗時中止整條管道或繼續
  * @param {boolean} [spec.always=false]          已停止／已中止時仍要執行（收尾用）
  * @param {Function} [spec.when]  ((ctx)=>boolean)           條件執行；回 false 即跳過
- * @param {number} [spec.timeoutMs]              本階段硬上限；未給即不設限
+ * @param {number} [spec.timeoutMs]              本階段硬上限（毫秒，0～2147483647 之整數，0＝不設限）；未給即不設限
  * @param {Function} [spec.summary]  ((result, ctx)=>string) 由回傳值組出日誌摘要字串
  * @returns {object} 正規化後的階段
+ * @throws {ContractError} 缺 name／run、onError 非 abort／continue、when／summary 非函數，或 timeoutMs 給了而非有效整數
+ *   （數字字串收下並轉為數字；Infinity、NaN、小數、負數、'0x10'、逾 2147483647 者拋，訊息 invalid <名稱>: must be …，不含傳入值）時拋出
  */
 export function defineStage(spec) {
     const name = String(spec?.name || '').trim()
@@ -32,7 +35,7 @@ export function defineStage(spec) {
 
     const onError = spec.onError || 'abort'
     if (!ON_ERROR.has(onError)) {
-        throw new ContractError(`階段[${name}] 的 onError 只能是 abort／continue，收到：${spec.onError}`)
+        throw new ContractError(`invalid stage[${name}].onError: must be 'abort' or 'continue'`)
     }
     if (spec.when !== undefined && typeof spec.when !== 'function') {
         throw new ContractError(`階段[${name}] 的 when 必須是函數`)
@@ -40,11 +43,9 @@ export function defineStage(spec) {
     if (spec.summary !== undefined && typeof spec.summary !== 'function') {
         throw new ContractError(`階段[${name}] 的 summary 必須是函數`)
     }
-    // 非負整數：底層 pmTimeout 對非整數會拋 invalid ms。在定義期擋下，
+    // 數值設定之判讀集中於 util/numSetting（規則帳本 R9）：在定義期擋下，
     // 才不會讓一個設定值的筆誤變成跑到一半才爆的執行期錯誤
-    if (spec.timeoutMs !== undefined && (!Number.isInteger(spec.timeoutMs) || spec.timeoutMs < 0)) {
-        throw new ContractError(`階段[${name}] 的 timeoutMs 須為非負整數（0 代表不設限），收到：${spec.timeoutMs}`)
-    }
+    const timeoutMs = defNum(spec.timeoutMs, 'timeoutMs', `stage[${name}].timeoutMs`)
 
     return {
         name,
@@ -52,7 +53,7 @@ export function defineStage(spec) {
         onError,
         always: !!spec.always,
         when: spec.when || null,
-        timeoutMs: Number.isInteger(spec.timeoutMs) ? spec.timeoutMs : 0,
+        timeoutMs,
         summary: spec.summary || null,
         /** 標記為階段（供 definePipeline 辨識巢狀管道與階段） */
         __kind: 'stage',

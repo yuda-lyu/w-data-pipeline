@@ -33,3 +33,20 @@
 - **ESLint**:repo 有 `.eslintrc.js`(`brace-style` stroustrup、`quotes` single 且 `allowTemplateLiterals`),含單引號之標籤字串用樣板字串;單行物件方法 `{ f() { … } }` 會違規須展開;刻意用包裝物件的測試以檔頭 `/* eslint-disable no-new-wrappers */`。
 - **暫存 UMD 建置驗證**:`tmp/r3pl/build.mjs` 呼叫 `rollupFiles`(`fdTar: './tmp/r3pl/dist'`,不動 `./dist`),`createRequire` 載入後 `W.oneline(…)` 行為與 ESM 相同;新增 `iseint` import 不引入新警告(`fs`／`path` 外部化警告為既有)。
 - **npm 11 `install-scripts` 警告**:`npm i` 末尾列 5 個套件(lmdb 等)之安裝腳本被擋,不影響測試(lmdb 走預編譯)——150 案全綠為證。
+
+## 主鍵策略查表、數值設定集中判讀、無效參數訊息(pl1054,2026-12-22)
+
+- **以字串查表一律 `Map`／`Object.hasOwn`**:`keyStrategies[keyOf]` 對 `'toString'` 取到 `Object.prototype.toString`,所有項目主鍵同為 `[object Undefined]`,去重靜默誤判整批;連「種類表」自己(`numSetting` 之 `KINDS`)也用 `Map`,不留同形狀。非字串名稱不經 `String()` 轉型(`['raw']` 轉成 `'raw'` 會被當有效)。盤點式:`Grep "keyStrategies\[" src` 加上對常見變數名之查表式(見 R10)。
+- **wsemi `iseint`／`isenum` 之實際行為(1.9.121 實測)**:收十進位數字字串並 `Number()` 轉型(`'20'`、`'1e9'` 皆收,`'1e9'` 在 count 範圍內即有效,故 `retries:'1e9'` 為合法而不是 0);不收 `'0x10'`、`Infinity`、`NaN`、`new Number(5)`、BigInt;`timer` 上限 2147483647、`count` 上限 4294967295、`safe` 為安全整數;`isenum` 之 `use:'positive'|'nonnegative'` 可收小數。審計預期「`'1e9'` 視為 0」不成立,不另設重試次數上限。
+- **「兩種處置由站點性質決定,不由值決定」**:定義期欄位(`defineFetcher` 等)給了而無效 → 拋 `ContractError`;執行期選項(傳給 `runListFetch` 之 `opt`)無效 → 視同未給取預設(K3)。一個輔助件 `numSetting.mjs` 三個函數(`readNum`／`defNum`／`needNum`)即可涵蓋 25 處站點,不需增設公開函數。`'0'` 之意義由各站定義(逾時「不限」、重試「不重試」),不在輔助件改寫。
+- **審計表「A/改」之項不可因保守而改列「刻意不套」**:本輪初版曾把 `reserveMsOf`、`capMs`／`capSeat`／`canStart`、`isobj`→`isPlainObj` 留待裁示,事後重讀審計表(PL7、PL20 皆判 A/改;`reserveMsOf` 之訊息不在 R5 字面綁定內;自有套件不做舊版相容、破壞性變更由下游連帶修正)才改為全做。判準:先查該項是否受 R5 字面值綁定,不是則照審計表做,並把下游受影響測試列入報告,不替下游代修。
+- **訊息字面是否受下游釘住,以 Grep 四個下游套件之測試判定,不憑記憶**:`本行程已持有此鎖（`(R5 字面,不改)與 `name: /主鍵策略/`(`keyOf` 訊息須保留該詞)被 capture／summarize 測試釘住;`reserveMsOf` 之舊訊息(含回顯傳入值、`'900000'` 與 `Infinity` 視為不合法)被 summarize／relate 測試釘住,改它即下游轉紅(已列入報告)。
+- **`isPidAlive` 與原自寫 `pidAlive` 並非同向**:原版只有 `EPERM` 判活、其餘錯誤(含 `EACCES`)判死,wsemi 版只有 `ESRCH` 判死。「無法判定」由判死改為判活,是語意改變,不是等價替換;須實測(以 `process.kill` 替身丟 `EACCES`)並於 R5 與破壞性變更紀錄載明。測試以替身而不真殺行程。
+- **「修前紅」用複本樹而非 git 還原**:把改前之 `src/` 複製到 `./tmp/<案>/pre-tree/src/`,新測試複製到 `pre-tree/test/`(`../src/` 即解析到改前碼,`node_modules` 靠往上層解析不需連結),於專案根執行 `npx mocha --no-parallel tmp/<案>/pre-tree/test/<檔>`。測試改過就須重新複製再跑,否則證據是舊測試之結果。測試只經公開面取用,才能原樣對修前碼重跑。
+- **資料驅動之站點表須有「站數守門案」**:`unit-numeric-settings` 以 `SITES.length` 釘住站數並與規則帳本 R9 對照;新增站點只加一列。每站 × 11 類輸入(未給、有效、數字字串、0、負數、小數、`Infinity`、`NaN`、`'0x10'`、逾上限、非數字)皆須有期望值,小數型(毫秒可為小數)以 `by` 覆寫。
+- **規則帳本之盤點計數須於每次改碼後重跑**:本輪曾兩次記錯計數(R11 之「10」實為 16 處、其中程式碼 8 處;數值設定站點 20 處於改 `budget.mjs` 後變 25 處)。指令:`Grep "readNum\(|defNum\(|needNum\(" src` 排除 `numSetting.mjs`;殘餘判讀式之 Grep 見 R9。
+- **ESLint 使用**:設定嚴格(`quotes` single、`brace-style` stroustrup、不收 `new Number()`/`new String()`);以 `npx eslint "src/**/*.mjs" "test/**/*.mjs"` 逐檔 glob,**目錄參數會失敗**;刻意用包裝物件之測試以 `Object('raw')`、`Object(5)` 取代 `new String`／`new Number`。`test/unit-fetch-runner.test.mjs`、`test/unit-pipeline.test.mjs` 本就有既存之 lint 錯誤(未動)。
+- **全套變異(mutcheck)之流程**:開跑前 `--dry` 取變異數與預估(本輪 425 個、約 85 分);背景執行並明給 `timeout`;開跑後**不得動 `src/` 與測試**(變異是原地改檔);要中止用 `TaskStop` 再 `mutcheck --restore <out>`,並以 hash 對 `orig/` 回驗;改了程式再跑須用新的 `--out`。存活者逐一處置:補案後以 `--rerun <out> --ids …` 重驗須轉紅,或以可重跑之證據判等價。
+- **`quiet-run --lock` 會自動回收持有者已結束之殘留鎖**(中止之變異批次留下者),不要手動刪鎖目錄。
+- **「`opt === null` 不洩 `TypeError`」之測試輸入須走到讀 `opt` 之分支**:`normalizeContent` 對 `{ text }`(`ok` 缺)走早退分支、不讀 `opt`,該案對修前碼亦為綠,守衛之變異便殺不掉;改用 `{ ok: true, text }` 後修前紅。凡「對修前碼應紅」之案,逐案於修前複本樹確認真的紅,再開變異;開跑變異後才發現須改測試,就得停批次、`--restore`、換 `--out` 重跑(多耗一輪)。
+- **變異之逾時與存活之處置**:全套變異中「逾時」多為變異使某些既有案懸置(拋錯後鎖或計時器未收),整體超過單項時限而非「無案可殺」;以 `--rerun <首輪夾> --out <新夾> --ids … --bail --test-timeout 30000` 重跑,第一個懸置案於測試逾時後即判殺,18 項逾時全數轉被殺(9 分餘)。存活之等價判定要有可重跑之差分:複製 `src` 兩份、對變異版只改該行一處,以同一輸入格(含 `undefined`、`null`、小數、字串、包裝物件、`Infinity`)比對輸出與拋出之訊息,並附對照組(非等價變異須測得差異)證明工具有鑑別力。常見之等價形狀:只比較 `> 0` 之預設值 0 與 -1、早回之後不可達之預設引數、`chkPath(v, name)` 之 `name` 只進被丟棄之訊息、刪掉等於預設之選項(`use: 'safe'`)或 falsy 之旗標(`int: false`)。典型之「真缺口」:選項物件之屬性(`writable`、`configurable`)、訊息內之名稱(`pipeline[${name}]`)、`join(', ')` 之分隔、回調之第 2、3 引數、`1` 這類邊界值之預設——此類須補案。

@@ -36,6 +36,7 @@ import { ContractError } from '../core/errors.mjs'
  * @returns {object} 檢測器：{ collection, identity, idOf, has, peek, admit, mark, count, close }
  */
 export function createSeenStore(opt = {}) {
+    if (opt === null) opt = {} // null 視同未給(規格 V4;原洩內部 TypeError)
     const log = normalizeLogger(opt.log)
     const identity = resolveIdentity(opt.identity || { keyOf: opt.keyOf, identityOf: opt.identityOf, keyOpt: opt.keyOpt })
 
