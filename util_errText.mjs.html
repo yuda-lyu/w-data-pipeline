@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>util/errText.mjs - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="ContractError.html">ContractError</a></li><li><a href="PipelineError.html">PipelineError</a></li><li><a href="StageError.html">StageError</a></li></ul><h3>Global</h3><ul><li><a href="global.html#DEADLINE_FLOOR_MS">DEADLINE_FLOOR_MS</a></li><li><a href="global.html#DEADLINE_MARGIN_MS">DEADLINE_MARGIN_MS</a></li><li><a href="global.html#DEFAULT_DROP_PARAMS">DEFAULT_DROP_PARAMS</a></li><li><a href="global.html#DEFAULT_UNWRAP_RULES">DEFAULT_UNWRAP_RULES</a></li><li><a href="global.html#KINDS">KINDS</a></li><li><a href="global.html#MAX_KEY_BYTES">MAX_KEY_BYTES</a></li><li><a href="global.html#MERGE_FALSE_NEED">MERGE_FALSE_NEED</a></li><li><a href="global.html#PROBE_CL">PROBE_CL</a></li><li><a href="global.html#WDataPipeline">WDataPipeline</a></li><li><a href="global.html#__bagMap">__bagMap</a></li><li><a href="global.html#__execute">__execute</a></li><li><a href="global.html#__hasTimeoutMs">__hasTimeoutMs</a></li><li><a href="global.html#__kind">__kind</a></li><li><a href="global.html#acquireLock">acquireLock</a></li><li><a href="global.html#admit">admit</a></li><li><a href="global.html#assertId">assertId</a></li><li><a href="global.html#assertMergeFalse">assertMergeFalse</a></li><li><a href="global.html#assertNoPromise">assertNoPromise</a></li><li><a href="global.html#assertObjects">assertObjects</a></li><li><a href="global.html#assertSaved">assertSaved</a></li><li><a href="global.html#assertSegment">assertSegment</a></li><li><a href="global.html#attemptFetch">attemptFetch</a></li><li><a href="global.html#attemptTimeoutOf">attemptTimeoutOf</a></li><li><a href="global.html#budgetOf">budgetOf</a></li><li><a href="global.html#busyMessage">busyMessage</a></li><li><a href="global.html#byRole">byRole</a></li><li><a href="global.html#callerStaleOf">callerStaleOf</a></li><li><a href="global.html#charProblem">charProblem</a></li><li><a href="global.html#cliFail">cliFail</a></li><li><a href="global.html#close">close</a></li><li><a href="global.html#convertItem">convertItem</a></li><li><a href="global.html#count">count</a></li><li><a href="global.html#createContext">createContext</a></li><li><a href="global.html#createFetcherRegistry">createFetcherRegistry</a></li><li><a href="global.html#createIdentity">createIdentity</a></li><li><a href="global.html#createLogger">createLogger</a></li><li><a href="global.html#createRunLogger">createRunLogger</a></li><li><a href="global.html#createSeenStore">createSeenStore</a></li><li><a href="global.html#deadlineMsOf">deadlineMsOf</a></li><li><a href="global.html#defNum">defNum</a></li><li><a href="global.html#defaultIdentityOf">defaultIdentityOf</a></li><li><a href="global.html#defineFetcher">defineFetcher</a></li><li><a href="global.html#definePipeline">definePipeline</a></li><li><a href="global.html#defineStage">defineStage</a></li><li><a href="global.html#del">del</a></li><li><a href="global.html#describe">describe</a></li><li><a href="global.html#dropParamsOf">dropParamsOf</a></li><li><a href="global.html#elapsed">elapsed</a></li><li><a href="global.html#errText">errText</a></li><li><a href="global.html#expired">expired</a></li><li><a href="global.html#failReason">failReason</a></li><li><a href="global.html#failReasonOf">failReasonOf</a></li><li><a href="global.html#fieldText">fieldText</a></li><li><a href="global.html#file">file</a></li><li><a href="global.html#get">get</a></li><li><a href="global.html#getPolicy">getPolicy</a></li><li><a href="global.html#has">has</a></li><li><a href="global.html#idOf">idOf</a></li><li><a href="global.html#idProblem">idProblem</a></li><li><a href="global.html#identify">identify</a></li><li><a href="global.html#identity">identity</a></li><li><a href="global.html#insertNew">insertNew</a></li><li><a href="global.html#inspectLock">inspectLock</a></li><li><a href="global.html#isAbsent">isAbsent</a></li><li><a href="global.html#isHttpUrl">isHttpUrl</a></li><li><a href="global.html#isRunnable">isRunnable</a></li><li><a href="global.html#isThenable">isThenable</a></li><li><a href="global.html#isTimeoutError">isTimeoutError</a></li><li><a href="global.html#itemLabel">itemLabel</a></li><li><a href="global.html#keyOf">keyOf</a></li><li><a href="global.html#keyStrategies">keyStrategies</a></li><li><a href="global.html#keyText">keyText</a></li><li><a href="global.html#label">label</a></li><li><a href="global.html#labelOf">labelOf</a></li><li><a href="global.html#listOf">listOf</a></li><li><a href="global.html#looksLikeUrl">looksLikeUrl</a></li><li><a href="global.html#makeDefaultIdentityOf">makeDefaultIdentityOf</a></li><li><a href="global.html#mapLimit">mapLimit</a></li><li><a href="global.html#mark">mark</a></li><li><a href="global.html#mergeFalseVerdicts">mergeFalseVerdicts</a></li><li><a href="global.html#mergeSignal">mergeSignal</a></li><li><a href="global.html#muteOnThrow">muteOnThrow</a></li><li><a href="global.html#muteReject">muteReject</a></li><li><a href="global.html#needNum">needNum</a></li><li><a href="global.html#normalizeContent">normalizeContent</a></li><li><a href="global.html#normalizeItem">normalizeItem</a></li><li><a href="global.html#normalizeItems">normalizeItems</a></li><li><a href="global.html#normalizeLogger">normalizeLogger</a></li><li><a href="global.html#normalizeUrl">normalizeUrl</a></li><li><a href="global.html#nullLogger">nullLogger</a></li><li><a href="global.html#oneline">oneline</a></li><li><a href="global.html#open">open</a></li><li><a href="global.html#openCollection">openCollection</a></li><li><a href="global.html#optOf">optOf</a></li><li><a href="global.html#parseIsoDuration">parseIsoDuration</a></li><li><a href="global.html#patch">patch</a></li><li><a href="global.html#peek">peek</a></li><li><a href="global.html#prev">prev</a></li><li><a href="global.html#probeMergeFalse">probeMergeFalse</a></li><li><a href="global.html#readNum">readNum</a></li><li><a href="global.html#relayAbort">relayAbort</a></li><li><a href="global.html#releaserOf">releaserOf</a></li><li><a href="global.html#remainingMs">remainingMs</a></li><li><a href="global.html#replace">replace</a></li><li><a href="global.html#reserveMsOf">reserveMsOf</a></li><li><a href="global.html#reserveOf">reserveOf</a></li><li><a href="global.html#resolveIdentity">resolveIdentity</a></li><li><a href="global.html#resolveKeyOf">resolveKeyOf</a></li><li><a href="global.html#retrySync">retrySync</a></li><li><a href="global.html#returnedKey">returnedKey</a></li><li><a href="global.html#run">run</a></li><li><a href="global.html#runDetailFetch">runDetailFetch</a></li><li><a href="global.html#runListFetch">runListFetch</a></li><li><a href="global.html#runPipeline">runPipeline</a></li><li><a href="global.html#select">select</a></li><li><a href="global.html#sha1">sha1</a></li><li><a href="global.html#snapshot">snapshot</a></li><li><a href="global.html#sourceLabel">sourceLabel</a></li><li><a href="global.html#sourceTexts">sourceTexts</a></li><li><a href="global.html#stage">stage</a></li><li><a href="global.html#str">str</a></li><li><a href="global.html#text">text</a></li><li><a href="global.html#thrownResult">thrownResult</a></li><li><a href="global.html#unwrapOne">unwrapOne</a></li><li><a href="global.html#unwrapRedirectUrl">unwrapRedirectUrl</a></li><li><a href="global.html#waitSettled">waitSettled</a></li><li><a href="global.html#withCollections">withCollections</a></li><li><a href="global.html#withTag">withTag</a></li><li><a href="global.html#write">write</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">util/errText.mjs</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
+import isestr from 'wsemi/src/isestr.mjs'
+
+/**
+ * 取拋出值之訊息文字，保證不為空字串；抓取層與集合層之訊息與日誌一律用它（規則帳本 R17）。
+ *
+ * 【為何不直接用 getErrorMessage】連線失敗常是 AggregateError：自身之 message 為空字串，原因在 errors 與 code，
+ *   直接取用會得到「抓取失敗（fetch-error）：」這種沒有原因的紀錄。故空字串時依序取 errors 第一筆之訊息、
+ *   自身之 code，皆無者為「未知原因」（如 Promise.reject() 之 undefined）。
+ *   wsemi 之 getErrorMessage 日後能處理訊息為空之 AggregateError 時，本函數可簡化為一行。
+ *
+ * 【不做遮罩】會寫入訊息之憑證由呼叫端先遮罩再交進來，或遮罩本函數之回傳值。
+ *
+ * @param {*} e 輸入拋出值（可能不是 Error）
+ * @returns {string} 回傳非空字串
+ */
+export function errText(e) {
+    const own = getErrorMessage(e)
+    if (own !== '') return own
+    const first = Array.isArray(e?.errors) ? getErrorMessage(e.errors[0]) : ''
+    if (first !== '') return first
+    return isestr(e?.code) ? e.code : '未知原因'
+}
+
+export default errText
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 24 2026 17:12:34 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>
