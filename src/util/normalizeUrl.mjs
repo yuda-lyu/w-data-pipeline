@@ -1,5 +1,20 @@
-/** 預設要剝除的追蹤參數樣式 */
+import isHttpUrlStrict from 'wsemi/src/isHttpUrl.mjs'
+import { ContractError } from '../core/errors.mjs'
+
+/**
+ * 預設要剝除的追蹤參數樣式。以前綴比對，故 refid、sourceId、reference 等亦會被剝除；
+ * 需要保留者自給 dropParams。樣式不可更改：改了會使既有資料庫之主鍵對不上。
+ */
 const DEFAULT_DROP_PARAMS = /^(utm_|fbclid|gclid|ref|ref_src|source)/i
+
+/** 要剝除之參數樣式：未給取預設；單一正規式或正規式陣列，其他值即拋（給字串時會整批靜默不正規化，去重隨之失效） */
+function dropParamsOf(v) {
+    const list = Array.isArray(v) ? v : [v ?? DEFAULT_DROP_PARAMS]
+    if (!list.every((re) => re instanceof RegExp)) {
+        throw new ContractError('invalid opt.dropParams: must be a RegExp or an array of RegExp')
+    }
+    return list
+}
 
 /**
  * 正規化 URL：去 hash、去追蹤參數、去尾斜線。
@@ -11,17 +26,20 @@ const DEFAULT_DROP_PARAMS = /^(utm_|fbclid|gclid|ref|ref_src|source)/i
  * 既有資料庫若以原始網址算鍵，接入時務必沿用原策略，否則舊資料等同全部失憶。
  *
  * @param {string} url
- * @param {{dropParams:RegExp}} [opt] dropParams 可覆寫要剝除的參數樣式
+ * @param {{dropParams:(RegExp|RegExp[])}} [opt] dropParams 可覆寫要剝除的參數樣式（正規式或正規式陣列，任一命中即剝除；
+ *   空陣列＝一律不剝除）；未給則以前綴比對 utm_、fbclid、gclid、ref、source（refid、sourceId、reference 等亦會被剝除）
  * @returns {string}
+ * @throws {ContractError} dropParams 給了而非正規式或正規式陣列時拋出
  */
 export function normalizeUrl(url, opt = {}) {
     if (opt === null) opt = {} // null 視同未給(規格 V4;原洩內部 TypeError)
-    const dropParams = opt.dropParams || DEFAULT_DROP_PARAMS
+    const dropParams = dropParamsOf(opt.dropParams)
     try {
         const u = new URL(String(url).trim())
         u.hash = ''
         for (const p of [...u.searchParams.keys()]) {
-            if (dropParams.test(p)) u.searchParams.delete(p)
+            // 用 search 而非 test：帶 g、y 旗標者之 test 會沿用上次之 lastIndex 而漏刪
+            if (dropParams.some((re) => p.search(re) !== -1)) u.searchParams.delete(p)
         }
         let s = u.toString()
         if (s.endsWith('/') && u.pathname !== '/') s = s.slice(0, -1)
@@ -70,12 +88,16 @@ export function unwrapRedirectUrl(url, rules = DEFAULT_UNWRAP_RULES) {
 }
 
 /**
- * 是否為可抓取的 http(s) 網址（去重與抓取的最低門檻）
+ * 是否為可抓取的 http(s) 網址（去重與抓取的最低門檻）：以 http:// 或 https:// 起首、可解析且不含控制字元（空白類者除外）。
+ *
+ * 【先編碼空白再判定】來源網頁之連結常含未編碼之空白（抓取時會自動編碼，可正常取得），
+ *   而 wsemi 之 isHttpUrl 對含空白者一律為否，故先編碼；主機名內之空白編碼後仍無法解析，照樣為否。
+ *
  * @param {string} url
  * @returns {boolean}
  */
 export function isHttpUrl(url) {
-    return /^https?:\/\//i.test(String(url || '').trim())
+    return isHttpUrlStrict(String(url ?? '').trim().replace(/\s/g, encodeURIComponent))
 }
 
 export default { normalizeUrl, unwrapRedirectUrl, isHttpUrl, DEFAULT_UNWRAP_RULES }

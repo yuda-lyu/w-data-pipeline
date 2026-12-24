@@ -1,10 +1,41 @@
 import { mapLimit } from '../util/mapLimit.mjs'
+import { assertObjects, listOf } from '../util/listOf.mjs'
+import { muteOnThrow, muteReject } from '../util/muteReject.mjs'
 import { isTimeoutError, ContractError } from '../core/errors.mjs'
 import { normalizeLogger } from '../util/logger.mjs'
 import { oneline } from '../util/oneline.mjs'
+import { errText } from '../util/errText.mjs'
+import { labelOf } from '../util/labelOf.mjs'
 import { readNum } from '../util/numSetting.mjs'
 import { normalizeItems } from './itemContract.mjs'
-import { attemptFetch } from './attemptFetch.mjs'
+import { attemptFetch, attemptTimeoutOf } from './attemptFetch.mjs'
+
+/** 來源之日誌標籤 */
+const sourceLabel = (src) => labelOf(src, ['name', 'url', 'id'], '未命名來源')
+
+/**
+ * 來源於抓取之後拋錯（格式檢查、filter、去重占位）之結果物件；onSource 與回傳之 results 取同一份內容。
+ *
+ * 【added 只取自去重占位】占位寫入有部分筆失敗時，其餘筆已寫入，下一輪會判為重複；
+ *   這一輪不交出，這些項目就永遠不會再出現。故來源記為失敗，但已確認新增者照樣放行。
+ *   其他錯誤（如 filter 內自行寫入他集合而失敗）自帶之 added 與本來源無關，不採用。
+ */
+function thrownResult(src, r, added = []) {
+    return {
+        source: src,
+        fetcherId: '',
+        ok: false,
+        reason: 'throw',
+        message: oneline(errText(r.error), 300),
+        error: r.error,
+        items: [],
+        fresh: added,
+        dupCount: 0,
+        invalid: [],
+        filtered: 0,
+        ms: r.ms,
+    }
+}
 
 /**
  * 輪抓多個來源：解析抓取器 → 執行 → 檢查格式 → 已抓過的擋掉。
@@ -18,7 +49,8 @@ import { attemptFetch } from './attemptFetch.mjs'
  * 由呼叫端自行決定——那是業務政策，不同專案不同，不該由套件內建。
  *
  * @param {object} opt
- * @param {Array} opt.sources          來源記錄（至少含 kind 或 fetcher；id／name／lang 選填）
+ * @param {Array} opt.sources          來源記錄（至少含 kind 或 fetcher；id／name／lang 選填）；未給（undefined、null）視為空清單，
+ *                                     給了而非陣列（如漏寫 await 之 Promise）即拋 ContractError
  * @param {object} opt.registry        createFetcherRegistry 之產出
  * @param {object} [opt.seen]          createSeenStore 之產出；給了才會做「已抓過就不放行」
  * @param {object} [opt.ctx]           傳給抓取函數的第二參數（管道脈絡）
@@ -31,7 +63,7 @@ import { attemptFetch } from './attemptFetch.mjs'
  *                                     契約層與檢測層共用同一份，兩邊才會算出同一組主鍵。
  * @param {Function} [opt.filter]  ((items, meta)=>Array|Promise)
  *        業務過濾接縫：格式檢查之後、去重占位（admit）之前。收整批已正規化項目與
- *        meta { source, fetcher, ctx }，回傳「要保留的陣列」。
+ *        meta { source, fetcher, ctx }，回傳「要保留的陣列」，元素皆須為物件（不論有沒有給 seen）。
  *        【為何必須在 admit 之前】admit 即占位寫入；被政策（黑名單、日期窗）拒絕的
  *        項目一旦占了位，之後政策放寬時它們永遠進不來（已被判 dup）。
  *        toRecord 是「轉換」不是「否決」，故另設此接縫，不把業務政策塞進抓取器。
@@ -42,13 +74,16 @@ import { attemptFetch } from './attemptFetch.mjs'
  * @param {Function} [opt.onSource]  ((r)=>void)   每個來源結束時的回調（供呼叫端更新來源統計）
  * @returns {Promise<{results:Array, stats:object, fresh:Array}>} results 為逐來源結果；
  *     stats 為總計（sources／ok／failed／items／filtered／fresh／dup／invalid）；
- *     fresh 為本輪實際入庫的新記錄（已含主鍵 id），可直接接下游
+ *     fresh 為本輪實際入庫的新記錄（已含主鍵 id），可直接接下游。
+ *     占位寫入失敗之來源為 ok:false、reason:'throw'；其中已確認新增者仍在 fresh（取自該錯誤之 added）。
+ *     整批寫入失敗而無從得知哪幾筆已寫入者不在 fresh，下一輪會判為重複，後續處理須以記錄之狀態欄取件
+ * @throws {ContractError} sources 非陣列，或（strictUnhandled 未設為 false 時）有來源無抓取器可處理時拋出
  */
 export async function runListFetch(opt = {}) {
     if (opt === null) opt = {} // null 視同未給(規格 V4;原洩內部 TypeError)
     const log = normalizeLogger(opt.log)
     const { registry, seen, ctx } = opt
-    const sources = Array.isArray(opt.sources) ? opt.sources : []
+    const sources = listOf(opt.sources, 'opt.sources')
     // 數值選項之判讀集中於 util/numSetting（規則帳本 R9）：開工前判一次，給了而無效者視同未給（K3）
     const globalLimit = readNum(opt.concurrency, 'concurrency')
     const globalTimeoutMs = readNum(opt.timeoutMs, 'timeoutMs')
@@ -63,16 +98,23 @@ export async function runListFetch(opt = {}) {
     // 「這輪沒新資料」，最難歸因。故開工前一次解析完：設定錯誤整批 fail loud，
     // 網路／429／逾時等 operational 失敗才進逐來源隔離。
     // 註：registry.resolve 對「指名但未註冊」自行拋 ContractError，在此處同樣直接外拋。
-    const resolved = sources.map((src) => ({ src, fetcher: registry.resolve('list', src, ctx) }))
-    const unhandled = resolved.filter((x) => !x.fetcher)
-    if (unhandled.length && opt.strictUnhandled !== false) {
-        // 只列索引，不列來源名稱／網址：那是資料，不進錯誤訊息（V20）
-        const at = resolved.flatMap((x, i) => (x.fetcher ? [] : [i]))
-        throw new ContractError(`invalid opt.sources: every source must be handled by a registered fetcher (unhandled index: ${at.join(', ')}; registered: ${registry.label()})`)
-    }
+    const resolved = muteOnThrow(sources, () => {
+        const rs = sources.map((src) => ({ src, fetcher: registry.resolve('list', src, ctx) }))
+        const at = rs.flatMap((x, i) => (x.fetcher ? [] : [i]))
+        if (at.length && opt.strictUnhandled !== false) {
+            // 只列索引，不列來源名稱／網址：那是資料，不進錯誤訊息（V20）
+            throw new ContractError(`invalid opt.sources: every source must be handled by a registered fetcher (unhandled index: ${at.join(', ')}; registered: ${registry.label()})`)
+        }
+        for (const x of rs) if (!x.fetcher) muteReject(x.src) // strictUnhandled:false 者記為失敗而不處理；在此就掛，輪到它時可能已晚
+        return rs
+    })
 
-    const results = await mapLimit(resolved, async ({ src, fetcher }) => {
-        const label = src?.name || src?.url || src?.id || '未命名來源'
+    // 占位寫入部分失敗之來源（resolved 之元素）→ 已確認新增之記錄；於拋出處記下，不從最終之錯誤推斷
+    const placed = new Map()
+
+    const results = await mapLimit(resolved, async (entry) => {
+        const { src, fetcher } = entry
+        const label = sourceLabel(src)
 
         // strictUnhandled:false 才會走到這裡：記為失敗但不阻斷其他來源
         if (!fetcher) {
@@ -80,10 +122,9 @@ export async function runListFetch(opt = {}) {
             return { source: src, fetcherId: '', ok: false, reason: 'no-fetcher', message: msg, items: [], fresh: [], dupCount: 0, invalid: [], filtered: 0 }
         }
 
-        const timeoutMs = fetcher.timeoutMs || globalTimeoutMs
         let raw
         try {
-            raw = await attemptFetch(fetcher, src, ctx, timeoutMs)
+            raw = await attemptFetch(fetcher, src, ctx, attemptTimeoutOf(fetcher, globalTimeoutMs))
         }
         catch (e) {
             return {
@@ -91,7 +132,7 @@ export async function runListFetch(opt = {}) {
                 fetcherId: fetcher.id,
                 ok: false,
                 reason: isTimeoutError(e) ? 'timeout' : 'fetch-error',
-                message: oneline(e?.message, 300),
+                message: oneline(errText(e), 300),
                 error: e,
                 items: [],
                 fresh: [],
@@ -122,6 +163,7 @@ export async function runListFetch(opt = {}) {
                 // 回傳非陣列屬呼叫端實作錯誤，不可當成「全數過濾」靜默吞掉
                 throw new TypeError(`filter 必須回傳陣列（要保留的項目），實得 ${kept === null ? 'null' : typeof kept}`)
             }
+            assertObjects(kept, 'items')
             filtered = items.length - kept.length
             if (filtered > 0) log.info(`來源[${label}] 業務過濾剔除 ${filtered} 項`)
         }
@@ -130,9 +172,15 @@ export async function runListFetch(opt = {}) {
         let fresh = kept
         let dupCount = 0
         if (seen) {
-            const r = await seen.admit(kept, { toRecord: opt.toRecord, meta: { source: src, fetcher } })
-            fresh = r.fresh
-            dupCount = r.dup
+            try {
+                const r = await seen.admit(kept, { toRecord: opt.toRecord, meta: { source: src, fetcher } })
+                fresh = r.fresh
+                dupCount = r.dup
+            }
+            catch (e) {
+                if (Array.isArray(e?.added)) placed.set(entry, e.added)
+                throw e
+            }
         }
 
         return {
@@ -155,9 +203,9 @@ export async function runListFetch(opt = {}) {
         // 不等它完成就回傳，呼叫端接著關閉集合時會與這些寫入競態。
         onSettled: async (r, entry) => {
             const src = entry?.src
-            const label = src?.name || src?.url || src?.id || '未命名來源'
+            const label = sourceLabel(src)
             if (!r.ok) {
-                log.warn(`來源[${label}] 抓取失敗：${oneline(r.error?.message, 200)}`)
+                log.warn(`來源[${label}] 抓取失敗：${oneline(errText(r.error), 200)}`)
             }
             else {
                 const v = r.value
@@ -167,25 +215,19 @@ export async function runListFetch(opt = {}) {
             if (typeof opt.onSource === 'function') {
                 // 拋錯不在此吞掉——由 mapLimit 記入 settledError，於下方統一以 error 呈報。
                 // 這是持久化失敗，靜默等於「統計悄悄沒更新」，事後完全查不出來
-                await opt.onSource(r.ok
-                    ? { ...r.value, ms: r.ms }
-                    : { source: src, ok: false, reason: 'throw', message: oneline(r.error?.message, 300), error: r.error, items: [], fresh: [], dupCount: 0, invalid: [], filtered: 0, ms: r.ms })
+                await opt.onSource(r.ok ? { ...r.value, ms: r.ms } : thrownResult(src, r, placed.get(entry)))
             }
         },
     })
 
     // 回調失敗須明確呈報：它代表來源統計沒寫進去，下一輪的排序與淘汰判定都會依據舊值
     for (const r of results) {
-        if (!r.settledError) continue
-        const src = r.item?.src
-        const label = src?.name || src?.url || src?.id || '未命名來源'
-        log.error(`來源[${label}] 的 onSource 回調失敗（統計未寫回）：${oneline(r.settledError?.message, 200)}`)
+        if (!Object.hasOwn(r, 'settledError')) continue // 看有無此鍵而不看值：回調可能拋出 undefined、''、0
+        log.error(`來源[${sourceLabel(r.item?.src)}] 的 onSource 回調失敗（統計未寫回）：${oneline(errText(r.settledError), 200)}`)
     }
 
     // mapLimit 已吸收例外；此處把兩種形狀（回傳值／拋出）攤平成同一種結果
-    const flat = results.map((r, i) => (r.ok
-        ? { ...r.value, ms: r.ms }
-        : { source: resolved[i].src, fetcherId: '', ok: false, reason: 'throw', message: oneline(r.error?.message, 300), error: r.error, items: [], fresh: [], dupCount: 0, invalid: [], filtered: 0, ms: r.ms }))
+    const flat = results.map((r, i) => (r.ok ? { ...r.value, ms: r.ms } : thrownResult(resolved[i].src, r, placed.get(resolved[i]))))
 
     const stats = {
         sources: flat.length,

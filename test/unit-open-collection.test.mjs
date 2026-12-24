@@ -181,9 +181,26 @@ describe('open-collection', function() {
             await rejectOf(col.del('d2'))
         })
 
-        it('del: 無效id(空字串)由儲存層回ok:0, 照實拋錯, 不再回true', async function() {
+        it('del: 無效id(空字串)於刪除前拋ContractError, 不送到儲存層', async function() {
+            let cl = nextCl()
+            let called = 0
+            let col = open(cl, mkDouble(cl, {
+                del: async(orig, q) => {
+                    called++
+                    return orig(q)
+                },
+            }))
+            let e = await rejectOf(col.del(''))
+            assert.ok(e instanceof ContractError)
+            assert.strictEqual(e.message, `del(${cl})：記錄缺少非空字串 id（會被指派隨機 id 而永遠無法去重）`)
+            assert.strictEqual(called, 0)
+        })
+
+        it('del: 前後空白之id先trim再刪, 與get一致', async function() {
             let col = open(nextCl())
-            await rejectOf(col.del(''))
+            await col.insertNew([{ id: 'd4', v: 1 }])
+            assert.strictEqual(await col.del(' d4 '), true)
+            assert.strictEqual(await col.get('d4'), null)
         })
 
         it('del: 回傳是否真的刪掉; 刪除不存在之id回false, 存在者回true且確實刪掉, 再刪回false', async function() {

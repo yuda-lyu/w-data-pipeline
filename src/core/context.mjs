@@ -31,7 +31,10 @@ export function createContext(opt = {}) {
     const bag = opt.bagMap instanceof Map ? opt.bagMap : new Map(Object.entries(opt.bag || {}))
     const startedAt = Date.now()
     const deadlineMs = readNum(opt.deadlineMs, 'deadlineMs') // 數值設定之判讀集中於 util/numSetting（規則帳本 R9）；執行期選項，無效即視同未給
-    const deadlineAt = deadlineMs > 0 ? startedAt + deadlineMs : null
+    // __budgetMs 為 definePipeline derive 子脈絡時所給之剩餘預算（內部用）：0 表示已用盡。
+    // 不可借用 deadlineMs 傳遞：其 0 為「不設限」，父管道時間用盡後子管道反而變成無限
+    const budgetMs = Number.isFinite(opt.__budgetMs) ? opt.__budgetMs : (deadlineMs > 0 ? deadlineMs : null)
+    const deadlineAt = budgetMs === null ? null : startedAt + budgetMs
 
     return {
         deps: opt.deps || {},

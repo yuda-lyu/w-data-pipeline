@@ -1,6 +1,38 @@
+import cstr from 'wsemi/src/cstr.mjs'
+import isobj from 'wsemi/src/isobj.mjs'
 import { resolveKeyOf } from './keyOf.mjs'
-import { normalizeUrl, unwrapRedirectUrl, isHttpUrl } from '../util/normalizeUrl.mjs'
+import { keyText, unwrapOne } from './keyText.mjs'
+import { muteReject } from '../util/muteReject.mjs'
+import { normalizeUrl, unwrapRedirectUrl } from '../util/normalizeUrl.mjs'
 import { ContractError } from '../core/errors.mjs'
+
+/**
+ * 是否以 http(s):// 起首：只用來決定鬆散字串包成 { url } 或 { key }。
+ *
+ * 【刻意不用 util/normalizeUrl 之 isHttpUrl】那是「能不能抓」之判定，會隨判定變嚴而改變結果；
+ * 此處之結果決定自然鍵與主鍵，一變既有資料庫即對不上，故只比前綴且不匯出。
+ */
+const looksLikeUrl = (s) => /^https?:\/\//i.test(s.trim())
+
+/** 自然鍵欄位轉字串：空值（含 0、false）與物件等無法當鍵者得空字串，由下一順位之欄位接手 */
+const fieldText = (v) => (v ? keyText(v) : '')
+
+/**
+ * 使用端函數（identityOf、keyOf）之回傳轉成鍵之文字；undefined、null、false、空字串視為沒有鍵，得空字串
+ * （false 為 `isestr(v) && v` 這類寫法於沒有值時之結果）。
+ *
+ * 【不是鍵者拋錯，不當成沒有鍵】漏寫 await 之 Promise、物件、true 等是函數寫錯，每一筆都會如此；
+ *   當成各筆資料之問題，整批會安靜地不入庫而來源仍為成功。Infinity 轉得出文字，但各筆會共用同一個鍵。
+ */
+function returnedKey(v, name) {
+    if (v === undefined || v === null || v === false || v === '') return ''
+    const s = cstr(v)
+    if (s === '' || (typeof v === 'number' && !Number.isFinite(v))) {
+        for (const x of [v].flat(2)) muteReject(x) // 回傳為陣列者，Promise 在其元素（含巢狀一層）
+        throw new ContractError(`invalid return value of ${name}: must be a string or a finite number`)
+    }
+    return s
+}
 
 /**
  * 建立預設的自然鍵取用函數：key（呼叫端明給）→ canonicalUrl（契約層算好的）→ url（現算）。
@@ -13,14 +45,19 @@ import { ContractError } from '../core/errors.mjs'
  *   但 seen.has('https://…') 這種鬆散查詢根本沒經過契約層，
  *   若不現算就會拿未正規化的網址去雜湊，同一筆資料查不到自己（帶 utm 的查詢永遠 miss）。
  *   兩條路徑用的是同一組 normalizeUrl／unwrapRedirectUrl，結果必然一致（冪等）。
+ *
+ * 【欄位為物件者視為沒有】XML 解析常把 <guid isPermaLink="false"> 解成 { '#text': 'g1' }，
+ *   以 String() 轉成鍵則各筆都是 '[object Object]'，第 2 筆起全被當成重複。故落到下一順位，皆無者判為無鍵。
+ *   只含一個字串或數字之陣列（['g1']）取其元素，其餘陣列視為沒有；url 同此規則（見 keyText.mjs）。
  */
 function makeDefaultIdentityOf(keyOpt = {}) {
     const canonicalize = (url) => normalizeUrl(unwrapRedirectUrl(url, keyOpt.unwrapRules), keyOpt.normalizeUrlOpt)
     return (item) => {
         if (!item || typeof item !== 'object') return ''
-        if (item.key) return item.key
-        if (item.canonicalUrl) return item.canonicalUrl
-        return item.url ? canonicalize(item.url) : ''
+        const own = fieldText(item.key) || fieldText(item.canonicalUrl)
+        if (own) return own
+        const url = Array.isArray(item.url) ? keyText(item.url) : item.url
+        return url && !isobj(url) ? canonicalize(url) : ''
     }
 }
 
@@ -47,11 +84,14 @@ export const defaultIdentityOf = makeDefaultIdentityOf()
  *
  * @param {object} spec
  * @param {string|Function} spec.keyOf  **必填**。主鍵策略：'raw'／'asis'／'normalized'／'unwrapped'
- *                                      或自訂函數。不設預設值的理由見 keyOf.mjs 之 resolveKeyOf。
- * @param {Function} [spec.identityOf]  ((item)=>string) 自然鍵取用函數；預設 key → canonicalUrl → url
+ *                                      或自訂函數（回傳值之規定見該函數）。不設預設值的理由見 keyOf.mjs 之 resolveKeyOf。
+ * @param {Function} [spec.identityOf]  ((item)=>string) 自然鍵取用函數；預設 key → canonicalUrl → url。
+ *                                      須同步回傳字串或有限數字（或只含其一之陣列）；沒有自然鍵者回傳空字串、undefined、null 或 false
  * @param {object} [spec.keyOpt]        傳給策略函數的參數（normalizeUrlOpt／unwrapRules）
- * @returns {object} 身分物件：{ naturalKeyOf, of, describe }；of(item) 由項目或鬆散字串算出主鍵，
- *     自然鍵為空時回空字串（呼叫端據此判為無效項）
+ * @returns {object} 身分物件：{ naturalKeyOf, of, describe }；of(item) 由項目或鬆散字串算出主鍵之文字，
+ *     自然鍵為空或策略函數回傳空值時回空字串（呼叫端據此判為無效項）；自訂 identityOf 與策略函數之回傳不是鍵者
+ *     （Promise、物件、true、NaN、Infinity 等）拋 ContractError
+ * @throws {ContractError} keyOf 未給或非已知策略、identityOf 非函數時拋出
  */
 export function createIdentity(spec = {}) {
     const keyFn = resolveKeyOf(spec.keyOf)
@@ -65,16 +105,17 @@ export function createIdentity(spec = {}) {
    *   自訂 identityOf 也照樣生效；若直接當自然鍵，兩條路徑就會各算各的而查不到自己。
    * 看起來像網址的包成 { url }（會經正規化），其餘包成 { key }（原樣採用）。
    */
-    const toItem = (x) => (typeof x === 'string' ? (isHttpUrl(x) ? { url: x } : { key: x }) : x)
+    const toItem = (x) => (typeof x === 'string' ? (looksLikeUrl(x) ? { url: x } : { key: x }) : x)
 
     /** 取自然鍵 */
-    const naturalKeyOf = (x) => String(identityOf(toItem(x)) ?? '').trim()
+    const naturalKeyOf = (x) => returnedKey(unwrapOne(identityOf(toItem(x))), 'identityOf').trim()
 
     /** 算主鍵；自然鍵為空時回空字串（呼叫端據此判為無效項，不可硬算——
    *  空字串的雜湊是固定值，所有無自然鍵的項目會共用同一個鍵而靜默錯誤去重） */
     const of = (item) => {
         const k = naturalKeyOf(item)
-        return k ? keyFn(k, keyOpt) : ''
+        const id = k ? returnedKey(keyFn(k, keyOpt), 'keyOf') : ''
+        return id.trim() === '' ? '' : id
     }
 
     return {

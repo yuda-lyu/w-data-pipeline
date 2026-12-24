@@ -1,3 +1,4 @@
+import { listOf } from './listOf.mjs'
 import { readNum } from './numSetting.mjs'
 
 /**
@@ -17,14 +18,16 @@ import { readNum } from './numSetting.mjs'
  *   回調自身拋錯不使該項改判成敗（那是兩件事），改記於 settledError 交由呼叫端呈報，
  *   不靜默吞掉：持久化失敗一定要有人看見。
  *
- * @param {Array} items
+ * @param {Array} items 未給（undefined、null）視為空清單
  * @param {Function} fn  ((item, index)=>Promise)
  * @param {{limit:number, onSettled:Function}} [opt] limit 為併發數（正整數，數字字串亦收；未給或無效者視同未給＝1）；onSettled 為 ((r, item, index)=>any)
- * @returns {Promise<Array>} 每項為 { ok, value|error, item, index, ms, settledError }；
+ * @returns {Promise<Array>} 每項為 { ok, value|error, item, index, ms }，onSettled 拋錯者另有 settledError
+ *   （有無失敗看有無此鍵，不看其值：回調可能拋出 undefined、''、0）；
  *   回傳順序與輸入順序一致（非完成順序），呼叫端可直接 zip 回原陣列
+ * @throws {ContractError} items 給了而非陣列（如漏寫 await 之 Promise、Set）時拋出，不當成空清單
  */
 export async function mapLimit(items, fn, opt = {}) {
-    const list = Array.isArray(items) ? items : []
+    const list = listOf(items, 'items')
     // 數值選項之判讀集中於 util/numSetting（規則帳本 R9）：無效者視同未給（K3）
     const o = opt !== null && typeof opt === 'object' ? opt : {} // 非物件之 opt 視同未給(原 null 會拋內部 TypeError)
     const limit = readNum(o.limit, 'concurrency')

@@ -10,6 +10,7 @@
 //   無截止(ctx 無 remainingMs 或回 Infinity)時原樣回傳,不改行為。
 //   (本件只對席位物件做鴨子型別之淺拷貝與 getter 定義，不 import w-dispatch-ai。)
 
+import { muteOnThrow } from '../util/muteReject.mjs'
 import { readNum, defNum, needNum } from '../util/numSetting.mjs'
 
 /**
@@ -122,7 +123,10 @@ export function reserveOf(ctx, reserveMs) {
 export function reserveMsOf(v, where = 'reserveMs') {
     if (v === undefined || v === null) return () => 0
     if (typeof v === 'function') {
-        return (ctx) => needNum(v(ctx), 'ms', `${where} function result`, Error)
+        return (ctx) => {
+            const r = v(ctx)
+            return muteOnThrow([r], () => needNum(r, 'ms', `${where} function result`, Error)) // 誤寫成非同步者回傳 Promise
+        }
     }
     const ms = defNum(v, 'ms', where, 0, Error) // 非函數:非負數(數字字串亦收),無效即拋(不回顯傳入值)
     return () => ms

@@ -1,3 +1,6 @@
+import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
+import isobj from 'wsemi/src/isobj.mjs'
+
 /**
  * 契約違反：注入物不符約定（缺欄位、型別錯、id 重複）。屬設定錯誤，不可續行。
  *
@@ -15,10 +18,14 @@ export class ContractError extends Error {
     }
 }
 
-/** 階段執行失敗：包住原始錯誤並標明是哪個階段，避免堆疊追到套件內部就斷線 */
+/**
+ * 階段執行失敗：包住原始錯誤並標明是哪個階段，避免堆疊追到套件內部就斷線。
+ * 拋出值可能不是 Error（字串、純物件），訊息以 wsemi getErrorMessage 取得；沒有文字者以其字串形式代之
+ *（物件之字串形式無資訊且無原型者會拋錯，改用固定字樣）。
+ */
 export class StageError extends Error {
     constructor(stageName, cause) {
-        super(`階段[${stageName}] 失敗：${cause?.message || cause}`)
+        super(`階段[${stageName}] 失敗：${getErrorMessage(cause) || (isobj(cause) ? '未知原因' : String(cause))}`)
         this.name = 'StageError'
         this.code = 'STAGE'
         this.stageName = stageName

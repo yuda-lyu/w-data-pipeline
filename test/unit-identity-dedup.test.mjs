@@ -5,7 +5,7 @@ import WOrm from 'w-orm-lmdb/src/WOrmLmdb.mjs' //ORM由外部注入(依賴注入
 import WDataPipeline from '../src/WDataPipeline.mjs'
 
 
-let { keyStrategies, resolveKeyOf, createIdentity, defaultIdentityOf, createSeenStore, openCollection, normalizeUrl, ContractError } = WDataPipeline
+let { keyStrategies, resolveKeyOf, createIdentity, defaultIdentityOf, createSeenStore, openCollection, createFetcherRegistry, runListFetch, normalizeUrl, ContractError } = WDataPipeline
 
 //獨立參考實作: 以node crypto算sha1, 不用被測物驗被測物
 let refSha1 = (s) => crypto.createHash('sha1').update(String(s), 'utf8').digest('hex')
@@ -187,6 +187,39 @@ describe('identity-dedup', function() {
                 assert.strictEqual(r.fresh.length, 1)
                 assert.strictEqual(r.invalid.length, 1)
                 assert.ok(r.invalid[0].reason.includes('自然鍵'))
+            }
+            finally {
+                await seen.close()
+            }
+        })
+
+        it('單一項目不合格不影響同來源其餘項目: 半個emoji之文字換成U+FFFD而照收, 截斷不留半個emoji, 主鍵無法入庫者進 invalid', async function() {
+            let emoji = '\u{1F600}'
+            let half = emoji[0]
+            let seen = createSeenStore({ lmdb: { WOrm, path: fdDb, db: 'wdp', cl: 'onebad' }, keyOf: 'asis' })
+            try {
+                let registry = createFetcherRegistry([{
+                    id: 'f',
+                    kinds: ['k'],
+                    fetch: async () => [
+                        { key: 'g1', title: '正常' },
+                        { key: 'g2', title: `前半${half}` },
+                        { key: 'g3', text: `ab${emoji}cd` },
+                        { key: 'a\u{0}b', title: '鍵含NUL' },
+                        { key: 'x'.repeat(1001), title: '鍵過長' },
+                        { key: `k${half}`, title: '鍵含半個emoji' },
+                    ],
+                }])
+                let r = await runListFetch({ sources: [{ id: 's', kind: 'k' }], registry, seen, contract: { maxTextChars: 3 } })
+                assert.strictEqual(r.results[0].ok, true)
+                assert.deepStrictEqual(r.fresh.map((x) => x.id), ['g1', 'g2', 'g3'])
+                assert.deepStrictEqual(r.results[0].invalid.map((x) => x.reason), ['id 無法入庫（string contains NUL）', 'id 超過 1000 bytes，請改用雜湊', 'id 無法入庫（string contains lone surrogate）'])
+                assert.strictEqual(await seen.count(), 3)
+                assert.strictEqual((await seen.collection.get('g2')).title, '前半\u{FFFD}')
+                assert.strictEqual((await seen.collection.get('g3')).text, 'ab')
+                //直接呼叫檢測器者同樣逐項剔除
+                let a = await seen.admit([{ key: 'g4' }, { key: 'a\u{0}b' }])
+                assert.deepStrictEqual([a.fresh.map((x) => x.id), a.invalid.length], [['g4'], 1])
             }
             finally {
                 await seen.close()

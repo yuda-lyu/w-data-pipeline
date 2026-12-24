@@ -1,3 +1,4 @@
+import cstr from 'wsemi/src/cstr.mjs'
 import str2sha from 'wsemi/src/str2sha.mjs'
 import { normalizeUrl, unwrapRedirectUrl } from '../util/normalizeUrl.mjs'
 import { ContractError } from '../core/errors.mjs'
@@ -15,14 +16,21 @@ import { ContractError } from '../core/errors.mjs'
  *   造成靜默的錯誤去重（第二筆之後全被判為重複）；回 '' 則被 identity 判為無自然鍵、
  *   被 assertId 擋下，屬 fail-safe。正常路徑走不到——identity.of() 在自然鍵為空時已短路。
  */
-const sha1 = (s) => str2sha(String(s ?? ''), 1)
+const sha1 = (s) => str2sha(s, 1)
 
+/**
+ * 主鍵策略。
+ *
+ * 【鍵之轉換一律取 wsemi cstr】字串、數字、BigInt 逐字同 String()；物件、陣列、布林、Date、NaN 等得空字串。
+ * 以 String() 轉者，物件一律成 '[object Object]'，不同之物件會算出同一個鍵而被當成重複丟掉；
+ * 得空字串者則由 identity 與 assertId 判為無鍵而拒收，看得見。
+ */
 export const keyStrategies = {
     /**
    * 原樣雜湊：sha1(自然鍵.trim())。**適用於任何字串**，非網址專用。
    * 自然鍵若已在上游處理好（如契約層算出的 canonicalUrl、API 的供應商 id），用這個。
    */
-    raw: (key) => sha1(String(key ?? '').trim()),
+    raw: (key) => sha1(cstr(key).trim()),
 
     /**
    * 原樣採用：主鍵＝自然鍵本身，不雜湊。
@@ -30,13 +38,13 @@ export const keyStrategies = {
    * 好處是 LMDB 裡的鍵人眼可讀，除錯時不必反查雜湊。
    * 注意：長度上限由 openCollection 檢查（1000 bytes），過長請改用 raw。
    */
-    asis: (key) => String(key ?? '').trim(),
+    asis: (key) => cstr(key).trim(),
 
     /** 網址正規化後雜湊：自然鍵是「未處理的原始網址」時用。已正規化過的再算一次仍得同值（冪等）。 */
-    normalized: (key, opt = {}) => sha1(normalizeUrl(key, opt.normalizeUrlOpt)),
+    normalized: (key, opt = {}) => sha1(normalizeUrl(cstr(key), opt.normalizeUrlOpt)),
 
     /** 解轉址＋正規化後雜湊：自然鍵是「可能帶轉址的原始網址」時用。 */
-    unwrapped: (key, opt = {}) => sha1(normalizeUrl(unwrapRedirectUrl(key, opt.unwrapRules), opt.normalizeUrlOpt)),
+    unwrapped: (key, opt = {}) => sha1(normalizeUrl(unwrapRedirectUrl(cstr(key), opt.unwrapRules), opt.normalizeUrlOpt)),
 }
 
 /**
@@ -58,8 +66,12 @@ export const keyStrategies = {
  * 策略名須為字串；非字串（陣列、包裝物件、Symbol 等）一律視為未知，不再經 String() 轉型。
  * 訊息只列可用之策略名，不回顯傳入值。
  *
- * @param {string|Function} keyOf 策略名或自訂函數 (naturalKey, opt) => string
- * @returns {Function} 主鍵策略函數 (naturalKey, opt) => string
+ * 【自訂函數之回傳】須同步回傳字串或有限數字（數字以其文字為主鍵）；undefined、null、false、空字串（含純空白）視為沒有主鍵，該筆判為無效。
+ * 轉不出文字之值（Promise、物件、陣列、true、函數）與 NaN、Infinity 屬設定寫錯，由身分層拋 ContractError
+ * （invalid return value of keyOf: must be a string or a finite number）：算成各筆資料之問題會使整批安靜地不入庫。
+ *
+ * @param {string|Function} keyOf 策略名或自訂函數 (naturalKey, opt) => string|number
+ * @returns {Function} 主鍵策略函數 (naturalKey, opt) => string|number
  * @throws {ContractError} keyOf 非函數且非已知策略名時拋出（含未指定——keyOf 無預設值）
  */
 export function resolveKeyOf(keyOf) {

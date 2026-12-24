@@ -29,8 +29,9 @@ const ROLES = new Set(['list', 'detail'])
  *                                            不處理 signal 也能運作，但逾時的工作會在背景跑完。
  * @param {string[]} [spec.kinds]             處理哪些 target.kind（list 角色比對 source.kind，
  *                                            detail 角色比對 item.kind）
- * @param {Function} [spec.match]  ((target, ctx)=>boolean) 自訂判定；kinds 未命中時才評估
- * @param {number} [spec.timeoutMs]           單次抓取硬上限（毫秒，0～2147483647 之整數，0＝不設限）；未給則用執行時的全域值
+ * @param {Function} [spec.match]  ((target, ctx)=>boolean) 自訂判定；kinds 未命中時才評估。須同步回傳 true 或 false，
+ *                                            其他值（含 Promise）於解析時拋 ContractError；要查資料者先查好，放進目標或 ctx
+ * @param {number} [spec.timeoutMs]           單次抓取硬上限（毫秒，0～2147483647 之整數，0＝不設限，不套用全域值）；未給則用執行時的全域值
  * @param {number} [spec.retries=0]           同一目標的重試次數（不含首次，非負整數）。抓取器若不處理
  *                                            signal，逾時後的重試會與前次重疊執行，請保守
  * @param {number} [spec.retryDelayMs=0]      重試間隔（毫秒，0～2147483647 之整數）
@@ -47,7 +48,7 @@ export function defineFetcher(spec) {
     if (!ROLES.has(role)) throw new ContractError(`invalid fetcher[${id}].role: must be 'list' or 'detail'`)
     if (typeof spec.fetch !== 'function') throw new ContractError(`抓取器[${id}] 缺少 fetch 函數`)
     if (spec.match !== undefined && typeof spec.match !== 'function') {
-        throw new ContractError(`抓取器[${id}] 的 match 必須是函數`)
+        throw new ContractError(`invalid fetcher[${id}].match: must be a function`)
     }
     const kinds = spec.kinds === undefined ? [] : spec.kinds
     if (!Array.isArray(kinds)) throw new ContractError(`抓取器[${id}] 的 kinds 必須是陣列`)
@@ -64,6 +65,8 @@ export function defineFetcher(spec) {
         match: spec.match || null,
         fetch: spec.fetch,
         timeoutMs,
+        /** 內部：timeoutMs 是否有給。未給時 timeoutMs 亦為 0，靠本欄與「明給 0＝不設限」區分（見 attemptFetch.mjs 之 attemptTimeoutOf） */
+        __hasTimeoutMs: spec.timeoutMs !== undefined && spec.timeoutMs !== null,
         retries,
         retryDelayMs,
         // 註：不設逐抓取器 concurrency 欄位——runner 未實作該能力，宣告了等於「會說謊的文件」；

@@ -1,13 +1,14 @@
 // unit-lock.test.mjs — 執行鎖之判定與互斥:inspectLock 各狀態、持鎖者宣告之陳舊期限、同一行程互斥(nonce)、
 //   跨行程原子建立(真子行程)、空檔寬限、時鐘回撥、只釋放自己的鎖
 // 來源:自執行殼(w-task-runner)test/unit-lock.test.mjs(14 案)與 test/unit-util.test.mjs:24-75(4 案)逐字移植,
-//   輸入與期望值不變,只改 import 與函數所在;it 標題前綴標原檔行號
+//   只改 import 與函數所在;it 標題前綴標原檔行號.本行程之持有登記優先於鎖檔後,237、util:24、util:41 三案改為先釋放再以他行程之名義寫入鎖檔
+// 本套件自有案(標題前綴 lock:)另驗:無鎖檔者不刪檔、本行程登記優先(他行程接管並釋放後仍不可再取得)
 // 執行:npx mocha --no-parallel test/unit-lock.test.mjs --timeout 180000(暫存落 test/_tmp/lock-<pid>、lock-util-<pid>,測完即刪)
 
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { acquireLock, inspectLock } from '../src/lock/executionLock.mjs'
 
@@ -110,7 +111,7 @@ describe('unit-lock', function() {
         assert.throws(() => inspectLock(null), /inspectLock 需要 file/)
     })
 
-    it('[unit-lock:105] inspectLock:壞檔(非 JSON、非物件、pid 非正整數)→ corrupt;路徑為目錄 → corrupt', () => {
+    it('[unit-lock:105] inspectLock:壞檔(非 JSON、非物件、pid 非正整數)→ corrupt;路徑為目錄(讀不到)→ held 並帶 readError', () => {
         const file = `${TMP}/s-corrupt/run.lock`
         for (const bad of ['{壞檔', 'null', '123', '[1]', JSON.stringify({ pid: '123', at: Date.now() }), JSON.stringify({ pid: 0 }), JSON.stringify({ pid: -1 }), JSON.stringify({ at: Date.now() })]) {
             writeToken(file, bad)
@@ -118,7 +119,10 @@ describe('unit-lock', function() {
         }
         const dir = `${TMP}/s-corrupt/dir.lock`
         fs.mkdirSync(dir, { recursive: true })
-        assert.equal(inspectLock(dir).state, 'corrupt', '讀取失敗(非 ENOENT)視為壞檔')
+        const s = inspectLock(dir)
+        assert.equal(s.state, 'held', '讀取失敗(非 ENOENT)視為他人持有,不接管')
+        assert.equal(s.pid, null)
+        assert.equal(s.readError, 'EISDIR')
     })
 
     it('[unit-lock:116] inspectLock:持鎖行程不存在 → dead;存活且未逾期 → held;存活但逾期 → stale', () => {
@@ -242,19 +246,96 @@ describe('unit-lock', function() {
         r.release()
     })
 
-    it('[unit-lock:237] release 只釋放自己:被取代之舊持有者晚到的 release 不刪現持有者之鎖、不清其登記', () => {
+    it('[unit-lock:237] release 只釋放自己:舊持有者重複之 release 不刪現持有者之鎖、不清其登記', () => {
         const file = `${TMP}/release/run.lock`
         const a = acquireLock(file, { staleMs: MIN })
         assert.equal(a.ok, true)
-        fs.unlinkSync(file) // 外力清除(或被判陳舊而接管)
+        a.release()
         const b = acquireLock(file, { staleMs: MIN })
         assert.equal(b.ok, true)
-        a.release()
+        assert.deepEqual(a.release(), { ok: true, message: '' }, '第 2 次起不動檔案')
         assert.ok(fs.existsSync(file), '現持有者之鎖檔仍在')
         assert.equal(inspectLock(file).state, 'self', '現持有者之登記仍在')
         b.release()
         assert.equal(inspectLock(file).state, 'none')
         assert.doesNotThrow(() => b.release(), '重複 release 不拋錯')
+    })
+
+    it('[lock:登記優先] 逾期而被他行程(真子行程)接管並釋放後,原行程未釋放者仍不可再取得,人工刪檔亦同;呼叫 release 後才可取得', () => {
+        const file = `${TMP}/held-first/run.lock`
+        const a = acquireLock(file, { staleMs: 1 })
+        assert.equal(a.ok, true)
+        const until = Date.now() + 5
+        while (Date.now() < until) { /* 使持有時間超過宣告之 1 毫秒 */ }
+        const took = spawnSync(process.execPath, ['--input-type=module', '-e', `
+import { acquireLock } from ${JSON.stringify(pathToFileURL(path.resolve('src/lock/executionLock.mjs')).href)}
+const r = acquireLock(${JSON.stringify(file)})
+console.log(r.ok, r.ok && r.release().ok)
+`], { windowsHide: true, encoding: 'utf8' })
+        assert.equal(took.stdout.trim(), 'true true', took.stderr)
+        assert.equal(fs.existsSync(file), false, '接管者已釋放')
+        const b = acquireLock(file, { staleMs: MIN })
+        assert.deepEqual(b, { ok: false, message: `本行程已持有此鎖（${file}）：同一行程內不可重複取得` })
+        assert.equal(fs.existsSync(file), false, '不建鎖檔')
+        assert.deepEqual(a.release(), { ok: true, message: '' }, '鎖檔已不存在視為已釋放')
+        const c = acquireLock(file, { staleMs: MIN })
+        assert.equal(c.ok, true)
+        c.release()
+    })
+
+    it('[lock:none 不刪檔] 建立時遇既有鎖,判定前它被正常釋放、第三者隨即取得:本方不得刪第三者之鎖,並回 ok:false', () => {
+        const file = `${TMP}/third/run.lock`
+        const third = JSON.stringify({ pid: process.ppid, at: Date.now(), staleMs: 60 * MIN, nonce: 'third' })
+        writeToken(file, { pid: process.ppid, at: Date.now(), staleMs: 60 * MIN, nonce: 'first' })
+        const orig = fs.statSync
+        let n = 0
+        fs.statSync = function(p, ...args) {
+            if (n > 0 || path.resolve(String(p)) !== path.resolve(file)) return orig.call(fs, p, ...args)
+            n++
+            fs.unlinkSync(file) // 首位持有者正常釋放
+            try {
+                return orig.call(fs, p, ...args)
+            }
+            finally {
+                fs.writeFileSync(file, third, 'utf8') // 第三者於本方判定為無鎖檔之後、下一步之前取得
+            }
+        }
+        let r
+        try {
+            r = acquireLock(file, { staleMs: MIN })
+        }
+        finally {
+            fs.statSync = orig
+        }
+        assert.equal(n, 1, '確有依此次序發生')
+        assert.equal(r.ok, false)
+        assert.match(r.message, new RegExp(`^另一個執行中（pid ${process.ppid}，`))
+        assert.equal(fs.readFileSync(file, 'utf8'), third, '第三者之鎖不變')
+    })
+
+    it('[lock:none 重建] 建立時遇既有鎖,判定前它被正常釋放且無人接手 → 取得', () => {
+        const file = `${TMP}/gone/run.lock`
+        writeToken(file, { pid: process.ppid, at: Date.now(), staleMs: 60 * MIN, nonce: 'first' })
+        const orig = fs.statSync
+        let n = 0
+        fs.statSync = function(p, ...args) {
+            if (n === 0 && path.resolve(String(p)) === path.resolve(file)) {
+                n++
+                fs.unlinkSync(file)
+            }
+            return orig.call(fs, p, ...args)
+        }
+        let r
+        try {
+            r = acquireLock(file, { staleMs: MIN })
+        }
+        finally {
+            fs.statSync = orig
+        }
+        assert.equal(n, 1)
+        assert.equal(r.ok, true)
+        assert.deepEqual(r.release(), { ok: true, message: '' })
+        assert.equal(fs.existsSync(file), false)
     })
 
     // ── 空檔寬限('wx' 建立與寫入之間) ──
@@ -312,6 +393,7 @@ describe('unit-lock', function() {
         const a = acquireLock(file, { staleMs: 60_000 })
         assert.equal(a.ok, true)
         assert.ok(fs.existsSync(file), '父目錄不存在時自動建立')
+        a.release()
         // 模擬他實例持有:以本行程之父行程 pid(必存活且≠本行程)寫入鎖檔
         fs.writeFileSync(file, JSON.stringify({ pid: process.ppid, at: Date.now() }), 'utf8')
         const b = acquireLock(file, { staleMs: 60_000 })
@@ -327,12 +409,17 @@ describe('unit-lock', function() {
     it('[unit-util:41] acquireLock:逾 staleMs 或 pid 已不存在者視為殘留而接管;壞檔視同無鎖', () => {
         const file = `${TMP_UTIL}/lock2/run.lock`
         fs.mkdirSync(path.dirname(file), { recursive: true })
+        const take = (opt) => { // 取得者隨即釋放,下一步才不會因本行程持有而被拒
+            const r = acquireLock(file, opt)
+            if (r.ok) r.release()
+            return r.ok
+        }
         fs.writeFileSync(file, JSON.stringify({ pid: process.ppid, at: Date.now() - 10_000 }), 'utf8')
-        assert.equal(acquireLock(file, { staleMs: 5_000 }).ok, true, '逾 staleMs 即接管(前次被強制中止之殘留)')
+        assert.equal(take({ staleMs: 5_000 }), true, '逾 staleMs 即接管(前次被強制中止之殘留)')
         fs.writeFileSync(file, JSON.stringify({ pid: 2 ** 22 + 12345, at: Date.now() }), 'utf8')
-        assert.equal(acquireLock(file, { staleMs: 60_000 }).ok, true, 'pid 已不存在即接管')
+        assert.equal(take({ staleMs: 60_000 }), true, 'pid 已不存在即接管')
         fs.writeFileSync(file, '{壞檔', 'utf8')
-        assert.equal(acquireLock(file).ok, true, '壞檔視同無鎖')
+        assert.equal(take(), true, '壞檔視同無鎖')
     })
 
     it('[unit-util:52] acquireLock:release 只刪自己寫的鎖——被接管後之 release 不得刪掉接管者的鎖', () => {

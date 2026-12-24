@@ -3,6 +3,19 @@ import delay from 'wsemi/src/delay.mjs'
 import { isTimeoutError } from '../core/errors.mjs'
 
 /**
+ * 決定某抓取器之單次時限：抓取器有給 timeoutMs 者以其為準（明給 0＝不設限），未給才用全域值。
+ * 兩個 runner 共用，attemptFetch 只收決定好之結果。
+ *
+ * @param {object} fetcher defineFetcher 之產出
+ * @param {number} globalTimeoutMs 全域之單次上限（0 代表不設限）
+ * @returns {number} 單次時限毫秒數（0 代表不設限）
+ */
+export function attemptTimeoutOf(fetcher, globalTimeoutMs) {
+    // 不可用 || 取值：明給 0 者會落到全域值。`> 0` 供展開後改寫 timeoutMs 之抓取器物件（其旗標為原值）
+    return fetcher.timeoutMs > 0 || fetcher.__hasTimeoutMs ? fetcher.timeoutMs : globalTimeoutMs
+}
+
+/**
  * 單一目標的抓取嘗試：依抓取器宣告之 retries／retryDelayMs 重試；逾時亦算一次失敗並可重試。
  *
  * 【為何獨立成檔】兩個 runner（runListFetch／runDetailFetch）共用同一份嘗試行為，
@@ -19,7 +32,7 @@ import { isTimeoutError } from '../core/errors.mjs'
  * @param {object} fetcher defineFetcher 之產出
  * @param {*} target list 角色為 source，detail 角色為 item
  * @param {object} ctx 管道脈絡（原樣轉交）
- * @param {number} timeoutMs 單次嘗試上限；0 代表不設限
+ * @param {number} timeoutMs 單次嘗試上限（毫秒，0 代表不設限）；照值使用，不看抓取器自身之宣告（由呼叫端以 attemptTimeoutOf 決定）
  * @returns {Promise<*>} 抓取函數的原始回傳值（格式檢查由呼叫端的契約層負責）
  */
 export async function attemptFetch(fetcher, target, ctx, timeoutMs) {

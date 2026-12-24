@@ -1,4 +1,5 @@
 import { ContractError } from '../core/errors.mjs'
+import { muteReject } from '../util/muteReject.mjs'
 import { defineFetcher } from './defineFetcher.mjs'
 
 /**
@@ -32,6 +33,7 @@ export function createFetcherRegistry(fetchers) {
    * @param {object} target list 角色時為 source，detail 角色時為 item
    * @param {object} [ctx]
    * @returns {object|null} 抓取器；無人可處理時回 null（由呼叫端決定報錯或略過）
+   * @throws {ContractError} 指名之抓取器未註冊或角色不符，或 match 回傳非布林值（含 Promise）時拋出
    */
     const resolve = (role, target, ctx) => {
     // ① 目標指名：來源記錄可寫 fetcher:'browser' 這類 id 強制指定，覆蓋一切自動判定。
@@ -52,8 +54,15 @@ export function createFetcherRegistry(fetchers) {
             if (f) return f
         }
         // ③ 自訂判定（按註冊順序，先中先贏）
+        //    只認 true／false（規則帳本 R12）：非同步之 match 回傳 Promise 恆為真值，回 false 也會中選
         for (const f of candidates) {
-            if (f.match && f.match(target, ctx)) return f
+            if (!f.match) continue
+            const hit = f.match(target, ctx)
+            if (hit !== true && hit !== false) {
+                muteReject(hit)
+                throw new ContractError(`invalid return value of fetcher[${f.id}].match: must be a boolean (not a promise)`)
+            }
+            if (hit) return f
         }
         return null
     }
