@@ -263,7 +263,7 @@ describe('unit-collection-write', function() {
                 assert.equal(e.code, 'EX')
             })
 
-            it(`[batch:${op}] code 含憑證者亦遮罩;訊息為空之 AggregateError 依序取 errors 首筆、code、「未知原因」`, async () => {
+            it(`[batch:${op}] code 含憑證者亦遮罩;訊息為空之 AggregateError 依序取 errors 各項、code、「未知原因」`, async () => {
                 const thrown = async (orig) => errOf(() => call(mkOrm({
                     [fn]: async () => {
                         throw orig
@@ -272,7 +272,7 @@ describe('unit-collection-write', function() {
                 assert.equal((await thrown(Object.assign(new Error('x'), { code: 'mongodb://u:pw@h/db' }))).code, 'mongodb://***@h/db')
                 const agg = (errors, code) => Object.assign(new AggregateError(errors, ''), code === undefined ? {} : { code })
                 for (const [orig, why] of [
-                    [agg([new Error('連線 mongodb://u:pw@h/db 被拒'), new Error('second')], 'ECONNREFUSED'), '連線 mongodb://***@h/db 被拒'],
+                    [agg([new Error('連線 mongodb://u:pw@h/db 被拒'), new Error('second')], 'ECONNREFUSED'), '連線 mongodb://***@h/db 被拒; second'],
                     [agg([], 'ECONNREFUSED'), 'ECONNREFUSED'],
                     [agg([new Error('')], 5), '未知原因'],
                     [undefined, '未知原因'],

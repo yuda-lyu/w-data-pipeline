@@ -328,7 +328,9 @@ console.log(report.unsettled)
 
 When a write rejects as a whole, the storage layer may already have written some of the records (a failure half-way is not rolled back), and this package cannot tell which. Those records count as duplicates in the next round and will not show up in `fresh` again, so select the work of later stages by a status field in the record, not only by `fresh`.
 
-`replace` additionally requires **w-orm-lmdb >= 1.0.41**: it overwrites the whole record in one write transaction with `save(data, { merge: false })`. Older versions and other backends ignore that option and silently deep-merge, which would leave stale keys behind. So the first `replace` per WOrm constructor runs a one-time self-check on an isolated probe collection `__wdp_probe__` under the same `path` and `db` (the probe record is removed on a best-effort basis and an empty folder remains there; no record of your collection is touched). If the supplied WOrm does not honor `merge: false` (top-level keys, arrays and nested objects are all checked), `replace` throws a `ContractError` mentioning `w-orm-lmdb >= 1.0.41` before writing anything. If the self-check itself cannot finish (for example the probe collection cannot be opened or read back), `replace` throws a plain `Error` and the next call tries again. `patch`, `del` and `insertNew` do not need `merge: false`. Because of that probe collection, `__wdp_probe__` is a reserved `cl` name and `openCollection` rejects it.
+`patch(id, fields)` passes the given fields to `save`. Each given field replaces the stored field as a whole, whatever it holds (a scalar, an array or an object); fields that are not given, or given as `undefined`, stay. To change one key of an object field, read the record with `get` and give the whole field, for example `patch(id, { conf: { ...rec.conf, size: 14 } })`. This is what `save` of the injected ORM does: up to w-orm-lmdb 1.0.124, a given object or array was merged into the stored one instead.
+
+`replace` additionally requires **w-orm-lmdb >= 1.0.41**: it overwrites the whole record in one write transaction with `save(data, { merge: false })`. Older versions and other backends ignore that option and silently keep the keys that the new record does not give, which would leave stale keys behind. So the first `replace` per WOrm constructor runs a one-time self-check on an isolated probe collection `__wdp_probe__` under the same `path` and `db` (the probe record is removed on a best-effort basis and an empty folder remains there; no record of your collection is touched). If the supplied WOrm does not honor `merge: false` (top-level keys, arrays and nested objects are all checked), `replace` throws a `ContractError` mentioning `w-orm-lmdb >= 1.0.41` before writing anything. If the self-check itself cannot finish (for example the probe collection cannot be opened or read back), `replace` throws a plain `Error` and the next call tries again. `patch`, `del` and `insertNew` do not need `merge: false`. Because of that probe collection, `__wdp_probe__` is a reserved `cl` name and `openCollection` rejects it.
 
 The self-check assumes that support for `merge: false` is a property of the WOrm constructor, the same for every `cl`, `path` and `db`. A factory that routes to different backends or versions depending on those arguments is not supported.
 
@@ -418,6 +420,18 @@ let pl = definePipeline({ name: '抓取彙整', stages: [ /* ... */ ], log: lg }
 - **兩套方法名**：`log`／`logWarn`／`logError` 與 `info`／`warn`／`error`（同一函數）；`withTag(tag)` 回帶前綴之子記錄器（六個方法），前綴一致才能事後以 grep 逐步驟抽取。
 
 ## Breaking changes
+`patch` of a collection. Applies with `w-orm-lmdb` 1.0.125 or later.
+
+| Item | Before | Now | What to do |
+|---|---|---|---|
+| `patch(id, fields)` with an object or an array in `fields` | The object or array was merged into the stored one | It replaces the stored one as a whole; fields that are not given still stay | To change a part of a field, read it with `get`, change it and give the whole field back |
+
+Texts of messages and logs. Applies to the release after 1.0.92, with `wsemi` 1.9.128.
+
+| Item | Before | Now | What to do |
+|---|---|---|---|
+| Message for an error that has no message of its own and several entries in `errors` (an `AggregateError`, as for a failed connection), in the results and logs of `runListFetch` and `runDetailFetch`, in the errors of the collection functions, and in the reasons of failed stages and locks | The message of the first entry; for stages and locks, `AggregateError` or no text | The messages of all entries, joined with `; ` | Do not compare the whole text |
+| A text cut to a length limit inside a character of two code units (an emoji, for example) | Half of the character was kept | The whole character is left out, so the text is one code unit shorter | Nothing |
 Conditions, timeouts, write failures and input checks. Applies to the release after 1.0.91.
 
 | Item | Before | Now | What to do |

@@ -2,7 +2,11 @@
 
 本檔記當前已開發功能之最新狀態(各功能做到哪裡、對應之規則帳本條目與測試檔、已知缺口與待辦、最近一次驗證或發布之版本),只記現況、不寫過程(過程寫入經驗檔).接續工作先讀本檔.
 
-最近驗證:2026-12-24,當時全部 23 個測試檔逐檔各以單獨行程執行,合計 911 passing、0 failing、0 pending(未以單一行程跑全套);其後之改動(清單元素與 `links` 之檢查、`identityOf` 與 `keyOf` 之回傳、來源記錄之欄位與日誌標籤、遭拒收之 Promise)只跑受影響之 16 檔,0 failing、0 pending,整套(現有 24 檔)尚未重跑;`package.json` version 1.0.91(本輪改動晚於 1.0.91);實裝 `wsemi` 1.9.125、`w-orm-lmdb` 1.0.123,Node 26.
+最近驗證:2026-12-26(配合 wsemi 1.9.128,晚於 1.0.92),以該版之編譯複本代換後執行全部 24 個測試檔,合計 931 案:期望改寫前 7 案紅,改寫後重跑該 3 檔(`unit-oneline`、`unit-fetch-inputs`、`unit-collection-write`)全部通過;`src` 只改註解;期望已依 wsemi 1.9.127 起之行為,較舊之 wsemi 下為紅.
+
+2026-12-27(配合 w-orm-lmdb 1.0.125,`patch` 給了之欄整個取代):改寫 `unit-open-collection` 之一案與說明,以 wsemi 1.9.128 之編譯複本執行全部單元檔 931 passing、0 failing.
+
+前次驗證:2026-12-24,當時全部 23 個測試檔逐檔各以單獨行程執行,合計 911 passing、0 failing、0 pending(未以單一行程跑全套);其後之改動(清單元素與 `links` 之檢查、`identityOf` 與 `keyOf` 之回傳、來源記錄之欄位與日誌標籤、遭拒收之 Promise)只跑受影響之 16 檔,0 failing、0 pending,整套(現有 24 檔)尚未重跑;`package.json` version 1.0.91(本輪改動晚於 1.0.91);實裝 `wsemi` 1.9.125、`w-orm-lmdb` 1.0.123,Node 26.
 
 **1.0.91 之後之改動(未發布;規則帳本 R1、R5、R6、R9、R11～R18,README〈Breaking changes〉逐條列改前、改後與使用端作法)**
 - 條件 `when`／`match` 只認布林;階段政策欄位於定義期檢查;`summary` 拋錯不改階段結果.

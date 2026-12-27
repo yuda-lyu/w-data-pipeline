@@ -69,7 +69,7 @@ async function write(op, at, fn) {
 /**
  * 實測注入之 WOrm 是否支援 save 之 option.merge:false（整筆覆寫）。
  *
- * 【為何要實測】merge 為 w-orm-lmdb >= 1.0.41 才有之選項。舊版或他後端會忽略它而當成深合併，
+ * 【為何要實測】merge 為 w-orm-lmdb >= 1.0.41 才有之選項。舊版或他後端會忽略它而保留未給之鍵，
  * 舊鍵殘留且無任何錯誤，replace 因而靜默降級為 patch。WOrm 由呼叫端注入，本層無法由版本號判斷，
  * 只能看行為：在隔離之探針集合先存 {keep,drop,arr:[1,2,3],nest:{a:1,b:1}}，再以 merge:false 存
  * {keep,arr:[9],nest:{a:2}}，讀回須恰為後者（drop 消失、陣列整筆替換、巢狀物件之 b 消失）。
@@ -131,7 +131,7 @@ async function assertMergeFalse(WOrm, path, db) {
     catch (err) {
         throw new Error(`replace 無法確認 WOrm 是否支援 merge:false（自檢失敗：${errText(maskDiagErr(err))}）；replace 需要 ${MERGE_FALSE_NEED}，未確認前不寫入`)
     }
-    if (!supported) throw new ContractError(`replace 需要支援 save 之 merge:false（整筆覆寫）的 WOrm（${MERGE_FALSE_NEED}）；注入之 WOrm 將其當成深合併，舊鍵會殘留，故拒絕寫入`)
+    if (!supported) throw new ContractError(`replace 需要支援 save 之 merge:false（整筆覆寫）的 WOrm（${MERGE_FALSE_NEED}）；注入之 WOrm 未依該選項整筆覆寫，舊鍵會殘留，故拒絕寫入`)
 }
 
 /**
@@ -149,7 +149,7 @@ async function assertMergeFalse(WOrm, path, db) {
  * 把每筆都判為新資料而整批重送下游）；⑥insert／save／del 以逐筆結果 { ok, err } 回報單筆失敗而不 reject
  * （本層逐筆檢查，ok:0 即拋錯）；⑦若要用 replace：save 須支援 option.merge:false
  * （同一寫交易內整筆覆寫），即 **w-orm-lmdb >= 1.0.41**（相容需求，見 replace 說明；
- * 舊版或他後端會忽略該選項而靜默降級為深合併，故 replace 首次呼叫時自檢，不支援即拒絕寫入）。
+ * 舊版或他後端會忽略該選項而靜默保留未給之鍵，故 replace 首次呼叫時自檢，不支援即拒絕寫入）。
  * 注入時建議走 'w-orm-lmdb/src/WOrmLmdb.mjs'（原生 ESM）而非套件主入口
  * （主入口是 UMD bundle，以 CJS 互通載入，多繞一層互通層）。
  *
@@ -257,7 +257,9 @@ export function openCollection(opt = {}) {
         },
 
         /**
-     * 局部更新（深合併，適合純量欄位；陣列欄位請改用 replace）。id 不存在則插入。
+     * 局部更新：給了之欄整個取代（不分純量、陣列、物件，不往內合併），未給之欄（含值為 undefined 者）保留。id 不存在則插入。
+     * 只要改物件欄之部分鍵者，先以 get 讀出再給整欄；要刪除既有之欄者用 replace。
+     * 此為 WOrm 之 save 之行為：w-orm-lmdb 1.0.124（含）以前，物件與陣列欄會與庫內之值往內合併。
      * fields 須為物件（{} 可），否則拋 ContractError：字串、陣列展開後會寫入 '0'、'1' 等怪欄位，
      * 未給則於 id 不存在時建出空記錄。
      * 寫入失敗（逐筆結果 ok 非 1，或整批 reject）拋錯，訊息帶 cl、id 與遮罩後之儲存層訊息（本層不放記錄內容）。
@@ -280,7 +282,7 @@ export function openCollection(opt = {}) {
      * 寫入失敗時原記錄仍在。
      *
      * 【相容需求：WOrm 須為 w-orm-lmdb >= 1.0.41】merge:false 為該版才有之選項，舊版或他後端
-     * 會忽略它而當成深合併（舊鍵殘留且不報錯）。故首次 replace 時對注入之 WOrm 做一次性自檢
+     * 會忽略它而保留未給之鍵（舊鍵殘留且不報錯）。故首次 replace 時對注入之 WOrm 做一次性自檢
      * （見 probeMergeFalse，每個 WOrm 建構函數只做一次，於探針集合進行，不碰本集合）；不支援者
      * 在寫入之前拋 ContractError，資料不被誤改。自檢以「支援度為建構函數之性質」為前提
      * （見 probeMergeFalse），會依 cl／path／db 分派到不同後端之工廠不在支援範圍。

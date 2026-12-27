@@ -121,6 +121,9 @@ const N_LEGACY_LENIENT = [
 
 const trunc = (line, k) => (line.length > k ? line.slice(0, k) + '...' : line)
 
+// 切點落在 emoji 之一對代理碼元中間者(wsemi 1.9.127 起該對整個不取):[截斷長度, 輸出];改前輸出留半個代理對
+const EMOJI_CUT = new Map([[3, 'ab...'], [5, 'ab😀...'], [7, 'ab😀😀...']])
+
 
 describe('unit-oneline', function() {
 
@@ -189,15 +192,24 @@ describe('unit-oneline', function() {
 
     describe('改前改後差分(逐字相同)', function() {
 
-        it('[unit-oneline:8] 輸入字串空間 × n 之有效值與非有效值:新舊輸出逐字相同(差分 0)', () => {
+        it('[unit-oneline:8] 輸入字串空間 × n 之有效值與非有效值:除切點落在代理對中間者外,新舊輸出逐字相同', () => {
             let compared = 0
+            let cut = 0
             for (const [sk, s] of S_CASES) {
-                for (const [label, n] of [...N_VALID, ...N_INVALID]) {
-                    assert.equal(call(oneline, s, n), call(legacyOneline, s, n), `s=${sk} n=${label}`)
+                for (const [label, n, k] of [...N_VALID, ...N_INVALID]) {
+                    const legacy = call(legacyOneline, s, n)
+                    let want = legacy
+                    if (sk === 'emoji' && EMOJI_CUT.has(k)) {
+                        assert.ok(!legacy.isWellFormed(), `前提:改前輸出留半個代理對 n=${label}`)
+                        want = EMOJI_CUT.get(k)
+                        cut++
+                    }
+                    assert.equal(call(oneline, s, n), want, `s=${sk} n=${label}`)
                     compared++
                 }
             }
             assert.equal(compared, S_CASES.length * (N_VALID.length + N_INVALID.length))
+            assert.equal(cut, 8, '切點落在代理對中間之格數')
         })
 
         it('[unit-oneline:9] 唯一差異:改前因 isint 寬鬆而截斷之 4 種無效 n(0x／0b 字串、Number／String 包裝物件),現依 iseint(count) 與 JSDoc 不截斷', () => {
@@ -220,6 +232,7 @@ describe('unit-oneline', function() {
             assert.equal(strTruncateStrict('abc', 3), 'abc')
             assert.equal(strTruncateStrict('abc', 0), '...')
             assert.equal(strTruncateStrict(null, 3), '')
+            assert.deepEqual([2, 3, 4].map((n) => strTruncateStrict('ab😀cd', n)), ['ab...', 'ab...', 'ab😀...'], '切點落在代理對中間者該對不取')
         })
 
         it('[unit-oneline:11] 嚴格版下 src 原檔不拋錯:輸入字串空間 × 全部 n(有效／無效／改前寬鬆),輸出與一般載入逐字相同', async () => {

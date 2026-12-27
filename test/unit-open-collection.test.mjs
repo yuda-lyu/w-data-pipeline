@@ -407,12 +407,12 @@ describe('open-collection', function() {
 
     describe('成功路徑行為鎖定(本次修改前後不變)', function() {
 
-        it('patch: 深合併保留未給之欄位, 回傳undefined', async function() {
+        it('patch: 未給之欄位保留, 給了之欄位整個取代而不往內合併, 回傳undefined', async function() {
             let col = open(nextCl())
             await col.insertNew([{ id: 'k1', a: 1, nested: { x: 1 } }])
             let r = await col.patch('k1', { nested: { y: 2 }, b: 3 })
             assert.strictEqual(r, undefined)
-            assert.deepStrictEqual(await col.get('k1'), { id: 'k1', a: 1, nested: { x: 1, y: 2 }, b: 3 })
+            assert.deepStrictEqual(await col.get('k1'), { id: 'k1', a: 1, nested: { y: 2 }, b: 3 })
         })
 
         it('patch: 不存在之id依w-orm-lmdb預設自動插入; 缺id拋ContractError', async function() {

@@ -15,7 +15,7 @@ import strOneline from 'wsemi/src/strOneline.mjs'
  *
  * @param {*} s
  * @param {number} [n=200] 最大字元數（不含刪節號）；非有效個數則不截斷
- * @returns {string} 壓平空白後之單行字串；n 有效且超過 n 字則截斷並補上 `...`
+ * @returns {string} 壓平空白後之單行字串；n 有效且超過 n 字則截斷並補上 `...`（切點落在一對代理碼元中間者，該對整個不取而少 1 字）
  */
 export function oneline(s, n = 200) {
     return strOneline(String(s ?? ''), n)

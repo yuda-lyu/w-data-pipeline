@@ -463,11 +463,11 @@ describe('unit-fetch-inputs', function() {
             assert.deepEqual(L.of('error'), ['內文[t1] 的 onItem 回調失敗（狀態未寫回）：CB-text', '內文[t2] 的 onItem 回調失敗（狀態未寫回）：CB-text'])
         })
 
-        it('[errText] 依序取自身訊息、errors 首筆之訊息、非空字串之 code,皆無者為「未知原因」;不為空字串', () => {
+        it('[errText] 依序取自身訊息、errors 各項之訊息(以「; 」相連)、非空字串之 code,皆無者為「未知原因」;不為空字串', () => {
             const agg = (errors, over) => Object.assign(new AggregateError(errors, ''), over)
             for (const [v, want] of [
                 [new Error('m'), 'm'], ['text', 'text'], [{ message: 'o' }, 'o'], [0, '0'], [false, 'false'],
-                [agg([new Error('e0'), new Error('e1')], { code: 'C' }), 'e0'],
+                [agg([new Error('e0'), new Error('e1')], { code: 'C' }), 'e0; e1'],
                 [Object.assign(new AggregateError([new Error('e0')], 'own'), { code: 'C' }), 'own'],
                 [agg([new Error('')], { code: 'C' }), 'C'], [agg([], { code: 'C' }), 'C'], [agg(['s0'], {}), 's0'],
                 [Object.assign(new Error(''), { code: 'C' }), 'C'], [Object.assign(new Error(''), { errors: 'x', code: 'C' }), 'C'],
