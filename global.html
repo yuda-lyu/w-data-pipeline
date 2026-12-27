@@ -4624,7 +4624,7 @@ why 給了而無效即拒絕而不改用預設: staleMs 決定何時判他人之
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="dedup_openCollection.mjs.html">dedup/openCollection.mjs</a>, <a href="dedup_openCollection.mjs.html#line322">line 322</a>
+        <a href="dedup_openCollection.mjs.html">dedup/openCollection.mjs</a>, <a href="dedup_openCollection.mjs.html#line324">line 324</a>
     </li></ul></dd>
     
 
@@ -9254,7 +9254,7 @@ ctx.signal 中止時一併中止（階段結束後不再轉達）。逾時只代
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="dedup_openCollection.mjs.html">dedup/openCollection.mjs</a>, <a href="dedup_openCollection.mjs.html#line313">line 313</a>
+        <a href="dedup_openCollection.mjs.html">dedup/openCollection.mjs</a>, <a href="dedup_openCollection.mjs.html#line315">line 315</a>
     </li></ul></dd>
     
 
@@ -9674,17 +9674,18 @@ ctx.signal 中止時一併中止（階段結束後不再轉達）。逾時只代
     
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>取拋出值之訊息文字，保證不為空字串；抓取層與集合層之訊息與日誌一律用它（規則帳本 R17）。</p>
-<p>【為何不直接用 getErrorMessage】連線失敗常是 AggregateError：自身之 message 為空字串，原因在 errors 與 code，
-直接取用會得到「抓取失敗（fetch-error）：」這種沒有原因的紀錄。故空字串時依序取 errors 第一筆之訊息、
-自身之 code，皆無者為「未知原因」（如 Promise.reject() 之 undefined）。
-wsemi 之 getErrorMessage 日後能處理訊息為空之 AggregateError 時，本函數可簡化為一行。</p>
+<p>【為何不直接用 getErrorMessage】連線失敗常是 AggregateError：自身之 message 為空字串，原因在 errors 與 code。
+wsemi 1.9.127 起 getErrorMessage 對此回 errors 各項之訊息（以「; 」相連），但 errors 亦無訊息者仍為空字串，
+直接取用會得到「抓取失敗（fetch-error）：」這種沒有原因的紀錄。故空字串時取自身之 code，
+皆無者為「未知原因」（如 Promise.reject() 之 undefined）。
+取 errors 第一筆之一步只在較舊之 wsemi 用得到，可移除而使本函數簡化為一行。</p>
 <p>【不做遮罩】會寫入訊息之憑證由呼叫端先遮罩再交進來，或遮罩本函數之回傳值。</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="util_errText.mjs.html">util/errText.mjs</a>, <a href="util_errText.mjs.html#line17">line 17</a>
+        <a href="util_errText.mjs.html">util/errText.mjs</a>, <a href="util_errText.mjs.html#line18">line 18</a>
     </li></ul></dd>
     
 
@@ -16315,7 +16316,7 @@ extra 不解讀、原樣保留，其內容須為儲存層可收者，由抓取�
 
         
 <div class="param-desc">
-    <p>壓平空白後之單行字串；n 有效且超過 n 字則截斷並補上 <code>...</code></p>
+    <p>壓平空白後之單行字串；n 有效且超過 n 字則截斷並補上 <code>...</code>（切點落在一對代理碼元中間者，該對整個不取而少 1 字）</p>
 </div>
 
 
@@ -16631,7 +16632,7 @@ w-orm-lmdb 1.0.20+ 之介面：WOrm({url, db, cl, autoGenPk}) 回傳
 把每筆都判為新資料而整批重送下游）；⑥insert／save／del 以逐筆結果 { ok, err } 回報單筆失敗而不 reject
 （本層逐筆檢查，ok:0 即拋錯）；⑦若要用 replace：save 須支援 option.merge:false
 （同一寫交易內整筆覆寫），即 <strong>w-orm-lmdb &gt;= 1.0.41</strong>（相容需求，見 replace 說明；
-舊版或他後端會忽略該選項而靜默降級為深合併，故 replace 首次呼叫時自檢，不支援即拒絕寫入）。
+舊版或他後端會忽略該選項而靜默保留未給之鍵，故 replace 首次呼叫時自檢，不支援即拒絕寫入）。
 注入時建議走 'w-orm-lmdb/src/WOrmLmdb.mjs'（原生 ESM）而非套件主入口
 （主入口是 UMD bundle，以 CJS 互通載入，多繞一層互通層）。</p>
 <p>【主鍵設計是整個去重的命脈】w-orm-lmdb 固定以記錄的 id 欄位作為 LMDB key，
@@ -17186,7 +17187,9 @@ autoGenPk:false，讓 ORM 本身拒收無 id 之記錄；②assertId 先擋，�
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>局部更新（深合併，適合純量欄位；陣列欄位請改用 replace）。id 不存在則插入。
+    <dd class="tag-description"><ul class="dummy"><li><p>局部更新：給了之欄整個取代（不分純量、陣列、物件，不往內合併），未給之欄（含值為 undefined 者）保留。id 不存在則插入。
+只要改物件欄之部分鍵者，先以 get 讀出再給整欄；要刪除既有之欄者用 replace。
+此為 WOrm 之 save 之行為：w-orm-lmdb 1.0.124（含）以前，物件與陣列欄會與庫內之值往內合併。
 fields 須為物件（{} 可），否則拋 ContractError：字串、陣列展開後會寫入 '0'、'1' 等怪欄位，
 未給則於 id 不存在時建出空記錄。
 寫入失敗（逐筆結果 ok 非 1，或整批 reject）拋錯，訊息帶 cl、id 與遮罩後之儲存層訊息（本層不放記錄內容）。</p></li></ul></dd>
@@ -17195,7 +17198,7 @@ fields 須為物件（{} 可），否則拋 ContractError：字串、陣列展�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="dedup_openCollection.mjs.html">dedup/openCollection.mjs</a>, <a href="dedup_openCollection.mjs.html#line265">line 265</a>
+        <a href="dedup_openCollection.mjs.html">dedup/openCollection.mjs</a>, <a href="dedup_openCollection.mjs.html#line267">line 267</a>
     </li></ul></dd>
     
 
@@ -17464,7 +17467,7 @@ invalid 為無自然鍵或主鍵無法入庫者（[{ item, reason }]）</p>
     
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>實測注入之 WOrm 是否支援 save 之 option.merge:false（整筆覆寫）。</p>
-<p>【為何要實測】merge 為 w-orm-lmdb &gt;= 1.0.41 才有之選項。舊版或他後端會忽略它而當成深合併，
+<p>【為何要實測】merge 為 w-orm-lmdb &gt;= 1.0.41 才有之選項。舊版或他後端會忽略它而保留未給之鍵，
 舊鍵殘留且無任何錯誤，replace 因而靜默降級為 patch。WOrm 由呼叫端注入，本層無法由版本號判斷，
 只能看行為：在隔離之探針集合先存 {keep,drop,arr:[1,2,3],nest:{a:1,b:1}}，再以 merge:false 存
 {keep,arr:[9],nest:{a:2}}，讀回須恰為後者（drop 消失、陣列整筆替換、巢狀物件之 b 消失）。
@@ -18281,7 +18284,7 @@ path／db 與保留 cl 名；若傳入的是會依 cl／path／db 分派到不�
 兩步之間他者插入同 id 則本次寫入無聲遺失。單一交易覆寫兩種空窗皆不存在，
 寫入失敗時原記錄仍在。</p>
 <p>【相容需求：WOrm 須為 w-orm-lmdb &gt;= 1.0.41】merge:false 為該版才有之選項，舊版或他後端
-會忽略它而當成深合併（舊鍵殘留且不報錯）。故首次 replace 時對注入之 WOrm 做一次性自檢
+會忽略它而保留未給之鍵（舊鍵殘留且不報錯）。故首次 replace 時對注入之 WOrm 做一次性自檢
 （見 probeMergeFalse，每個 WOrm 建構函數只做一次，於探針集合進行，不碰本集合）；不支援者
 在寫入之前拋 ContractError，資料不被誤改。自檢以「支援度為建構函數之性質」為前提
 （見 probeMergeFalse），會依 cl／path／db 分派到不同後端之工廠不在支援範圍。</p>
@@ -18292,7 +18295,7 @@ path／db 與保留 cl 名；若傳入的是會依 cl／path／db 分派到不�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="dedup_openCollection.mjs.html">dedup/openCollection.mjs</a>, <a href="dedup_openCollection.mjs.html#line291">line 291</a>
+        <a href="dedup_openCollection.mjs.html">dedup/openCollection.mjs</a>, <a href="dedup_openCollection.mjs.html#line293">line 293</a>
     </li></ul></dd>
     
 
@@ -22232,7 +22235,7 @@ test/unit-identity-dedup.test.mjs 以獨立參考實作（node crypto）逐類�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="dedup_openCollection.mjs.html">dedup/openCollection.mjs</a>, <a href="dedup_openCollection.mjs.html#line343">line 343</a>
+        <a href="dedup_openCollection.mjs.html">dedup/openCollection.mjs</a>, <a href="dedup_openCollection.mjs.html#line345">line 345</a>
     </li></ul></dd>
     
 
@@ -22658,7 +22661,7 @@ test/unit-identity-dedup.test.mjs 以獨立參考實作（node crypto）逐類�
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 24 2026 17:12:34 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 27 2026 19:42:23 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
