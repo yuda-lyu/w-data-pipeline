@@ -2,13 +2,17 @@
 
 本檔記當前已開發功能之最新狀態(各功能做到哪裡、對應之規則帳本條目與測試檔、已知缺口與待辦、最近一次驗證或發布之版本),只記現況、不寫過程(過程寫入經驗檔).接續工作先讀本檔.
 
-最近驗證:2026-12-26(配合 wsemi 1.9.128,晚於 1.0.92),以該版之編譯複本代換後執行全部 24 個測試檔,合計 931 案:期望改寫前 7 案紅,改寫後重跑該 3 檔(`unit-oneline`、`unit-fetch-inputs`、`unit-collection-write`)全部通過;`src` 只改註解;期望已依 wsemi 1.9.127 起之行為,較舊之 wsemi 下為紅.
+最近驗證:2026-12-28,24 個測試檔以單一次全套執行(mocha 平行模式)954 passing、0 failing、0 pending;實裝 `wsemi` 1.9.129、`w-orm-lmdb` 1.0.129,Node 26.期望依 wsemi 1.9.127 起之行為,較舊之 wsemi 下為紅.
 
-2026-12-27(配合 w-orm-lmdb 1.0.125,`patch` 給了之欄整個取代):改寫 `unit-open-collection` 之一案與說明,以 wsemi 1.9.128 之編譯複本執行全部單元檔 931 passing、0 failing.
+**dp1749(2026-12-28;晚於 1.0.94;規則帳本 R5、R6、R9、R11、R15、R17～R20,README〈Breaking changes〉逐條列改前、改後與使用端作法)**
+- 查詢側與入庫側同一主鍵:`key` 為 `0`、`0n` 是有效之鍵,純空白視為沒有;`normalizeItem`、`normalizeUrl` 之輸出不變.
+- 執行鎖:建立後寫不進內容者清除自己所建之鎖檔,再拋原錯誤.
+- 路徑與日誌檔名為純空白者拒收;`role`、`echo` 不再以真假值取預設.
+- `deadlineMsOf` 恆回 1 以上之安全整數,`limitMin` 過大即拋;`capSeat` 無截止時回原物件.
+- `ctx.signal` 與 `ctx.expired()` 恆看同一個 `signal`;`onItem` 所收物件與 `results` 相同.
+- 改動行之機械變異已全部跑過,存活者皆已補案或證明等價;1.0.92 所含改動之機械變異只跑過一部分.
 
-前次驗證:2026-12-24,當時全部 23 個測試檔逐檔各以單獨行程執行,合計 911 passing、0 failing、0 pending(未以單一行程跑全套);其後之改動(清單元素與 `links` 之檢查、`identityOf` 與 `keyOf` 之回傳、來源記錄之欄位與日誌標籤、遭拒收之 Promise)只跑受影響之 16 檔,0 failing、0 pending,整套(現有 24 檔)尚未重跑;`package.json` version 1.0.91(本輪改動晚於 1.0.91);實裝 `wsemi` 1.9.125、`w-orm-lmdb` 1.0.123,Node 26.
-
-**1.0.91 之後之改動(未發布;規則帳本 R1、R5、R6、R9、R11～R18,README〈Breaking changes〉逐條列改前、改後與使用端作法)**
+**1.0.92 起(規則帳本 R1、R5、R6、R9、R11～R18,README〈Breaking changes〉逐條列改前、改後與使用端作法)**
 - 條件 `when`／`match` 只認布林;階段政策欄位於定義期檢查;`summary` 拋錯不改階段結果.
 - 階段逾時以第二參數 `{ signal }` 通知;照 `signal` 收工者不列入,仍未落定者列入 `report.unsettled`,執行鎖保留至其落定(背景釋放不受 `onEnd` 影響).掛在外部 `signal` 上之監聽器於工作落定後移除.
 - 階段失敗之分類 `rec.reason`:`timeout`、`aborted`、錯誤自帶之字串 `code`(小寫)、`error`.
@@ -22,20 +26,19 @@
 - `admit`、`peek`、`mark` 與 `toRecord` 之輸入於寫入之前檢查,不合即拋.
 - 抓取層與集合層之錯誤訊息一律由 `errText` 取得,恆不為空.
 - 清單參數、日誌檔名、`dropParams` 給了而無效即拋;讀不到鎖檔視為他人持有.
-- 未完:改動行之機械變異尚未全部跑過(前次只跑了一部分,其後又有改動);各項改動已逐一以「改回原寫法即轉紅」驗證.
 
 ## 功能與狀態
 
 | 功能 | 做到哪裡 | 規則帳本 | 測試檔 |
 |---|---|---|---|
-| 管道 `definePipeline`／`runPipeline`／`defineStage`／`createContext`(逐段計時、失敗隔離、停止與收尾、可巢狀、逾時之 `signal` 與未落定登記、`spec.summary`、`spec.lock`／`spec.deadlineMs`／`spec.log` 注入介面) | 完成 | R9、R12、R13、R14、R17 | `test/unit-pipeline.test.mjs`、`test/unit-stage-policy.test.mjs`、`test/unit-timeout-lock.test.mjs`、`test/unit-message-limit.test.mjs` |
-| 抓取器 `defineFetcher`／`createFetcherRegistry`／`runListFetch`／`runDetailFetch`、項目契約 `itemContract` | 完成;`match` 只收同步布林;清單參數非陣列、抓取器回傳陣列之元素為 Promise、`filter` 回傳陣列之元素非物件即拒;單次時限由 `attemptTimeoutOf` 決定,`attemptFetch` 照值使用 | R9、R12、R15、R16、R17 | `test/unit-fetch-runner.test.mjs`、`test/unit-fetch-inputs.test.mjs`、`test/unit-key-convert.test.mjs`、`test/unit-collection-write.test.mjs`、`test/unit-message-limit.test.mjs`、`test/unit-rejected-promise.test.mjs`(各層共用) |
-| 去重 `createSeenStore`／`createIdentity`／`keyOf`／`normalizeUrl` | 完成;主鍵策略只認自有鍵;鍵收字串、數字與只含其一之陣列;主鍵能否入庫由 `idProblem` 判;自訂 `keyOf`、`identityOf` 之回傳於身分層判讀 | R10、R11、R15、R16 | `test/unit-identity-dedup.test.mjs`、`test/unit-key-strategy.test.mjs`、`test/unit-key-convert.test.mjs`、`test/unit-collection-write.test.mjs` |
+| 管道 `definePipeline`／`runPipeline`／`defineStage`／`createContext`(逐段計時、失敗隔離、停止與收尾、可巢狀、逾時之 `signal` 與未落定登記、`spec.summary`、`spec.lock`／`spec.deadlineMs`／`spec.log` 注入介面) | 完成;`signal` 於 `createContext` 時讀一次 | R9、R12、R13、R14、R17、R20 | `test/unit-pipeline.test.mjs`、`test/unit-stage-policy.test.mjs`、`test/unit-timeout-lock.test.mjs`、`test/unit-message-limit.test.mjs`、`test/unit-mutation-supplement.test.mjs` |
+| 抓取器 `defineFetcher`／`createFetcherRegistry`／`runListFetch`／`runDetailFetch`、項目契約 `itemContract` | 完成;`match` 只收同步布林;清單參數非陣列、抓取器回傳陣列之元素為 Promise、`filter` 回傳陣列之元素非物件即拒;單次時限由 `attemptTimeoutOf` 決定,`attemptFetch` 照值使用;`role` 給了而非兩個有效值之一即拋 | R9、R12、R15、R16、R17、R19 | `test/unit-fetch-runner.test.mjs`、`test/unit-fetch-inputs.test.mjs`、`test/unit-key-convert.test.mjs`、`test/unit-collection-write.test.mjs`、`test/unit-message-limit.test.mjs`、`test/unit-rejected-promise.test.mjs`(各層共用) |
+| 去重 `createSeenStore`／`createIdentity`／`keyOf`／`normalizeUrl` | 完成;主鍵策略只認自有鍵;鍵收字串、數字與只含其一之陣列;主鍵能否入庫由 `idProblem` 判;自訂 `keyOf`、`identityOf` 之回傳於身分層判讀;原始項目之主鍵與入庫時相同(原始項目自帶 `canonicalUrl` 者除外,見 R15);`normalizeUrl` 之結果只作識別 | R10、R11、R15、R16、R20 | `test/unit-identity-dedup.test.mjs`、`test/unit-key-strategy.test.mjs`、`test/unit-key-convert.test.mjs`、`test/unit-collection-write.test.mjs` |
 | 集合層 `openCollection`／`withCollections` | 完成;寫入結果有失敗或無從判定即拋 | R1–R4、R15、R16、R17 | `test/unit-open-collection.test.mjs`、`test/unit-collection-write.test.mjs` |
-| 執行鎖預設實作 `acquireLock`／`inspectLock`(`spec.lock`) | 完成;讀不到鎖檔回 `held`(`readError`);建不出、讀不到、刪不掉殘留之鎖檔者帶 `code`,`release()` 回結果;接管競態見〈已知缺口〉 | R5、R6、R13 | `test/unit-lock.test.mjs`、`test/unit-lock-unreadable.test.mjs`、`test/unit-default-impl.test.mjs` |
-| 截止推導 `deadlineMsOf`／`parseIsoDuration`／`DEADLINE_MARGIN_MS`／`DEADLINE_FLOOR_MS`(`spec.deadlineMs`) | 完成(同上) | R5 | `test/unit-deadline.test.mjs`、`test/unit-default-impl.test.mjs` |
-| 預算介面 `budgetOf`／`reserveOf`／`reserveMsOf`(各段消費剩餘時間) | 完成(同上);保留時間與預算封頂之數值改經集中判讀,收數字字串,訊息改 V19(2026-12-22) | R5、R9 | `test/unit-budget.test.mjs`、`test/unit-default-impl.test.mjs`、`test/unit-numeric-settings.test.mjs`、`test/unit-mutation-supplement.test.mjs` |
-| 落檔日誌預設實作 `createRunLogger`／`createLogger`(`spec.log`) | 完成(同上);`cliFail` 委派 wsemi `execCliFailDetail`;檔名各段須為單一檔名片段 | R5、R7、R17、R18 | `test/unit-run-logger.test.mjs`、`test/unit-log-name.test.mjs`、`test/unit-default-impl.test.mjs` |
+| 執行鎖預設實作 `acquireLock`／`inspectLock`(`spec.lock`) | 完成;讀不到鎖檔回 `held`(`readError`);建不出、讀不到、刪不掉殘留之鎖檔者帶 `code`,`release()` 回結果;寫不進內容者清除自己所建之鎖檔;接管競態見〈已知缺口〉 | R5、R6、R13 | `test/unit-lock.test.mjs`、`test/unit-lock-unreadable.test.mjs`、`test/unit-invalid-param-messages.test.mjs`、`test/unit-default-impl.test.mjs` |
+| 截止推導 `deadlineMsOf`／`parseIsoDuration`／`DEADLINE_MARGIN_MS`／`DEADLINE_FLOOR_MS`(`spec.deadlineMs`) | 完成;`limitMin` 上限 150119987579 分,回傳至少 1 | R5、R9 | `test/unit-deadline.test.mjs`、`test/unit-default-impl.test.mjs` |
+| 預算介面 `budgetOf`／`reserveOf`／`reserveMsOf`(各段消費剩餘時間) | 完成;無截止時 `capMs`、`capSeat` 皆原樣回傳;保留時間與預算封頂之數值改經集中判讀,收數字字串,訊息改 V19(2026-12-22) | R5、R9 | `test/unit-budget.test.mjs`、`test/unit-default-impl.test.mjs`、`test/unit-numeric-settings.test.mjs`、`test/unit-mutation-supplement.test.mjs` |
+| 落檔日誌預設實作 `createRunLogger`／`createLogger`(`spec.log`) | 完成;`cliFail` 委派 wsemi `execCliFailDetail`;檔名各段須為單一檔名片段,路徑與檔名不得為純空白;`echo` 只有 `false` 關閉 | R5、R7、R11、R17、R18、R19 | `test/unit-run-logger.test.mjs`、`test/unit-log-name.test.mjs`、`test/unit-default-impl.test.mjs` |
 | 壓行限長 `oneline`(日誌訊息用;`src/util/oneline.mjs`) | 完成;壓平、`n` 之判定與截斷皆委派 wsemi `strOneline`,本函數只補非字串之轉換與預設 200;`n` 無效則不截斷 | R7⑤、R8 | `test/unit-oneline.test.mjs`(輔助 `test/tools/`) |
 
 匯入方式:主入口 `WDataPipeline`(預設匯出物件)含上列 11 個新名稱為屬性;亦可自深層路徑具名匯入(`src/lock/executionLock.mjs`、`src/budget/deadline.mjs`、`src/budget/budget.mjs`、`src/log/runLogger.mjs`),兩者為同一引用(R6).

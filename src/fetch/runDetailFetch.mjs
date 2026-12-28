@@ -13,6 +13,23 @@ import { attemptFetch, attemptTimeoutOf } from './attemptFetch.mjs'
 /** 項目之日誌標籤（限 40 字） */
 const itemLabel = (item) => oneline(labelOf(item, ['title', 'url'], '未命名項目'), 40)
 
+/** 項目於抓取之後拋錯（格式檢查）之結果物件；onItem 與回傳之 results 取同一份內容 */
+function thrownResult(item, r) {
+    return {
+        item,
+        fetcherId: '',
+        ok: false,
+        reason: 'throw',
+        message: oneline(errText(r.error), 300),
+        error: r.error,
+        text: '',
+        title: '',
+        links: [],
+        contentLength: 0,
+        ms: r.ms,
+    }
+}
+
 /**
  * 逐項補抓內文（第二層抓取：項目 → 正文）。
  *
@@ -40,7 +57,7 @@ const itemLabel = (item) => oneline(labelOf(item, ['title', 'url'], '未命名�
  * @param {number} [opt.minTextChars]  正文低於此字數即判失敗（空殼頁防護；非負整數，給了而無效者視同未給＝1）
  * @param {boolean} [opt.strictUnhandled=true] 有項目無抓取器可處理時，於開工前整批拋
  *        ContractError（訊息只列項目之索引與已註冊之抓取器，不含標題與網址；false 則將該項記為失敗並續跑其他項）
- * @param {Function} [opt.onItem]  ((r)=>void)     每項結束時回調（供呼叫端寫回 status／fetchTries）
+ * @param {Function} [opt.onItem]  ((r)=>void)     每項結束時回調（供呼叫端寫回 status／fetchTries）；r 之鍵與值同 results 中該項
  * @returns {Promise<{results:Array, stats:object}>}
  * @throws {ContractError} items 非陣列，或（strictUnhandled 未設為 false 時）有項目無抓取器可處理時拋出
  */
@@ -113,7 +130,7 @@ export async function runDetailFetch(opt = {}) {
             else log.warn(`內文[${label}] 失敗（${v.reason}：${oneline(v.message, 120)}）`)
             if (typeof opt.onItem === 'function') {
                 // 拋錯由 mapLimit 記入 settledError，於下方統一呈報，不在此靜默吞掉
-                await opt.onItem(r.ok ? { ...v, ms: r.ms } : { item, ok: false, reason: 'throw', message: oneline(errText(r.error), 300), error: r.error, text: '', title: '', links: [], contentLength: 0, ms: r.ms })
+                await opt.onItem(r.ok ? { ...v, ms: r.ms } : thrownResult(item, r))
             }
         },
     })
@@ -126,7 +143,7 @@ export async function runDetailFetch(opt = {}) {
 
     const results = settled.map((r, i) => (r.ok
         ? { ...r.value, ms: r.ms }
-        : { item: resolved[i].item, fetcherId: '', ok: false, reason: 'throw', message: oneline(errText(r.error), 300), error: r.error, text: '', title: '', links: [], contentLength: 0, ms: r.ms }))
+        : thrownResult(resolved[i].item, r)))
 
     const stats = {
         total: results.length,

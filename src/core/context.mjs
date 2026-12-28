@@ -19,7 +19,7 @@ import { readNum } from '../util/numSetting.mjs'
  * @param {object} [opt.deps]      相依注入（stores／settings／ai 等，套件不解讀內容）
  * @param {object} [opt.log]       已正規化之 logger
  * @param {number} [opt.deadlineMs] 整條管道的軟性時間預算（毫秒，非負整數，數字字串亦收）；未給、0 或無效者視同未給（K3），即不設限
- * @param {AbortSignal} [opt.signal]
+ * @param {AbortSignal} [opt.signal] 取消來源，建立時讀一次；其後改動 opt.signal 不影響 ctx.signal 與 expired()
  * @returns {object} 脈絡物件：{ deps, log, signal, prev, stage, get, set, has, snapshot,
  *     elapsed, remainingMs, expired }
  */
@@ -35,11 +35,12 @@ export function createContext(opt = {}) {
     // 不可借用 deadlineMs 傳遞：其 0 為「不設限」，父管道時間用盡後子管道反而變成無限
     const budgetMs = Number.isFinite(opt.__budgetMs) ? opt.__budgetMs : (deadlineMs > 0 ? deadlineMs : null)
     const deadlineAt = budgetMs === null ? null : startedAt + budgetMs
+    const signal = opt.signal // 只讀一次：ctx.signal 與 expired 須看同一個 signal，不隨傳入之 opt 改動
 
     return {
         deps: opt.deps || {},
         log: opt.log,
-        signal: opt.signal,
+        signal,
         startedAt,
         deadlineAt,
 
@@ -64,7 +65,7 @@ export function createContext(opt = {}) {
         /** 距軟性截止還剩多少毫秒；未設截止回 Infinity */
         remainingMs: () => (deadlineAt == null ? Infinity : Math.max(0, deadlineAt - Date.now())),
         /** 是否已逾軟性截止或被中止 */
-        expired: () => (deadlineAt != null && Date.now() >= deadlineAt) || !!opt.signal?.aborted,
+        expired: () => (deadlineAt != null && Date.now() >= deadlineAt) || !!signal?.aborted,
     }
 }
 

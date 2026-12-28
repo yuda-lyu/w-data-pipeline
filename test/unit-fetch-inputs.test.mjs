@@ -463,6 +463,32 @@ describe('unit-fetch-inputs', function() {
             assert.deepEqual(L.of('error'), ['內文[t1] 的 onItem 回調失敗（狀態未寫回）：CB-text', '內文[t2] 的 onItem 回調失敗（狀態未寫回）：CB-text'])
         })
 
+        it('[callback:同一份內容] runDetailFetch 交給 onItem 者與 results 該項之鍵與值皆相同:成功、抓取失敗、無抓取器、契約檢查時拋錯四種;拋錯者 fetcherId 為空字串', async () => {
+            const trap = {
+                ok: true,
+                get text() {
+                    throw new Error('G')
+                }
+            }
+            const registry = createFetcherRegistry([
+                { id: 'good', role: 'detail', kinds: ['good'], fetch: async () => ({ ok: true, text: '正文' }) },
+                { id: 'bad', role: 'detail', kinds: ['bad'], fetch: throwing(new Error('E')) },
+                { id: 'trap', role: 'detail', kinds: ['trap'], fetch: async () => trap },
+            ])
+            const items = ['good', 'bad', 'none', 'trap'].map((kind) => ({ kind }))
+            const got = new Map()
+            const { results, stats } = await runDetailFetch({ items, registry, strictUnhandled: false, onItem: (x) => got.set(x.item, x) })
+            assert.deepEqual(results.map((x) => [x.reason, x.fetcherId]), [['', 'good'], ['fetch-error', 'bad'], ['no-fetcher', ''], ['throw', '']])
+            for (const x of results) {
+                assert.deepEqual(Object.keys(got.get(x.item)), Object.keys(x), x.reason)
+                assert.deepEqual(got.get(x.item), x, x.reason)
+            }
+            assert.deepEqual(Object.keys(results[3]), ['item', 'fetcherId', 'ok', 'reason', 'message', 'error', 'text', 'title', 'links', 'contentLength', 'ms'])
+            const { text, title, links, contentLength } = results[3]
+            assert.deepEqual({ text, title, links, contentLength }, { text: '', title: '', links: [], contentLength: 0 })
+            assert.equal(stats.chars, 2, '失敗之項不計入字數')
+        })
+
         it('[errText] 依序取自身訊息、errors 各項之訊息(以「; 」相連)、非空字串之 code,皆無者為「未知原因」;不為空字串', () => {
             const agg = (errors, over) => Object.assign(new AggregateError(errors, ''), over)
             for (const [v, want] of [

@@ -6,6 +6,7 @@
 
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import path from 'node:path'
 import WDataPipeline from '../src/WDataPipeline.mjs'
 
 const {
@@ -174,6 +175,42 @@ describe('unit-invalid-param-messages', function() {
                 const e2 = catchSync(() => acquireLock(bad))
                 assert.equal(e2 && e2.message, 'acquireLock 需要 file（鎖檔路徑字串）', JSON.stringify(bad))
             }
+        })
+
+        it('[path:純空白] 鎖檔與日誌根目錄之路徑為純空白,或其中一段為純空白者,以同一既定訊息拒收,且不建任何檔案或資料夾;名稱中間含空白者可用(對照)', () => {
+            const clock = { stamp8: () => '20261222123456', iso8: () => 'T' }
+            // 相對路徑以工作目錄為準:先切到專用之空夾,未擋下者只會寫在該夾內
+            const base = path.resolve(`${SANDBOX}/blank`)
+            fs.mkdirSync(base, { recursive: true })
+            const cwd = process.cwd()
+            process.chdir(base)
+            let made = []
+            const got = []
+            const want = []
+            try {
+                for (const bad of [' ', '   ', '　', '\t', 'x/ /y', './　']) {
+                    got.push([bad, ...[
+                        () => inspectLock(bad),
+                        () => acquireLock(bad).release(),
+                        () => createRunLogger({ root: bad, getISO: () => 'T' }),
+                        () => createLogger('n', { dir: bad, clock, echo: false }),
+                    ].map((fn) => catchSync(fn)?.message)])
+                    want.push([bad, 'inspectLock 需要 file（鎖檔路徑字串）', 'acquireLock 需要 file（鎖檔路徑字串）', 'createRunLogger 需要 root', 'createLogger 需要 { dir, clock }'])
+                }
+                made = fs.readdirSync(base)
+
+                const lock = acquireLock('a b/ c.lock')
+                assert.equal(lock.ok, true)
+                assert.deepEqual(lock.release(), { ok: true, message: '' })
+                assert.ok(fs.statSync(path.dirname(createLogger('n', { dir: 'log dir', clock, echo: false }).file)).isDirectory())
+            }
+            finally {
+                process.chdir(cwd)
+                // Windows 上名稱為空白者,須以 \\?\ 起首之路徑才刪得掉
+                for (const x of fs.readdirSync(base)) fs.rmSync(process.platform === 'win32' ? `\\\\?\\${base}\\${x}` : path.join(base, x), { recursive: true, force: true })
+            }
+            assert.deepEqual(got, want)
+            assert.deepEqual(made, [])
         })
 
         it('[R5-pin] createRunLogger／createLogger:既定訊息不變(需要 root／getISO／name／{ dir, clock });root 含 NUL 亦於建立時拒收', () => {

@@ -141,11 +141,28 @@ describe('unit-mutation-supplement', function() {
             assert.equal(b.capSeat({ budgetMs: 'abc' }).budgetMs, 5000)
         })
 
-        it('[capSeat] budgetMs 為 0 且剩餘為 Infinity(脈絡回報無截止)時回 Infinity,不得變成 0 毫秒之預算', () => {
-            const b = budgetOf({ remainingMs: () => Infinity, expired: () => false })
-            assert.equal(b.capSeat({ budgetMs: 0 }).budgetMs, Infinity)
-            assert.equal(b.capSeat({}).budgetMs, Infinity)
-            assert.equal(b.capSeat({ budgetMs: 40 }).budgetMs, 40)
+        it('[capSeat] 脈絡回報無截止(remainingMs 回 Infinity、NaN、非數字,或 createContext 未設 deadlineMs)時回原席位物件,不加 budgetMs', () => {
+            const ctxs = [createContext(), createContext({ deadlineMs: 0 }), ctxOf(Infinity), ctxOf(NaN), ctxOf('abc'), {}, null]
+            for (const ctx of ctxs) {
+                const b = budgetOf(ctx)
+                for (const seat of [{ use: 'a' }, { use: 'a', budgetMs: 0 }, { use: 'a', budgetMs: 40 }]) {
+                    const keys = Object.keys(seat)
+                    const out = b.capSeat(seat)
+                    assert.ok(out === seat, '同一物件')
+                    assert.deepEqual(Object.keys(out), keys)
+                }
+            }
+        })
+
+        it('[capSeat] 有截止者照舊為複本:剩餘 0 亦屬有截止,budgetMs 為 1;原物件不變(對照)', () => {
+            for (const ctx of [ctxOf(0), ctxOf(5000), createContext({ deadlineMs: 60000 })]) {
+                const seat = { use: 'a', budgetMs: 40 }
+                const out = budgetOf(ctx).capSeat(seat)
+                assert.ok(out !== seat)
+                assert.equal(typeof Object.getOwnPropertyDescriptor(out, 'budgetMs').get, 'function')
+                assert.deepEqual(seat, { use: 'a', budgetMs: 40 })
+            }
+            assert.equal(budgetOf(ctxOf(0)).capSeat({ budgetMs: 40 }).budgetMs, 1)
         })
 
         it('[reserveOf.canStart] 剩餘 0 且未逾期時:未給、0、負數、無效之最低毫秒數皆可開工;最低 1 毫秒則不可', () => {
@@ -190,6 +207,30 @@ describe('unit-mutation-supplement', function() {
                 assert.equal(c.expired(), false, String(v))
             }
             assert.equal(createContext({ deadlineMs: '40' }).deadlineAt !== null, true)
+        })
+
+        it('[createContext] signal 於建立時定下:其後換掉傳入之 opt.signal,ctx.signal 與 expired() 仍看原本之 signal;opt.signal 只讀一次', () => {
+            const [a, b] = [new AbortController(), new AbortController()]
+            const opt = { signal: a.signal }
+            const ctx = createContext(opt)
+            opt.signal = b.signal
+            b.abort()
+            assert.ok(ctx.signal === a.signal)
+            assert.equal(ctx.expired(), false, '換上之 signal 不影響')
+            a.abort()
+            assert.equal(ctx.expired(), true)
+            opt.signal = undefined
+            assert.equal(ctx.expired(), true, '移除傳入之 signal 亦不影響')
+
+            let reads = 0
+            const once = createContext({
+                get signal() {
+                    reads++
+                    return a.signal
+                },
+            })
+            assert.equal(once.expired(), true)
+            assert.equal(reads, 1)
         })
 
         it('[definePipeline] deadlineMs／timeoutMs 無效之訊息逐字(含管道名,不含傳入值)', () => {

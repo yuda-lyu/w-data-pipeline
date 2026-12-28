@@ -240,6 +240,146 @@ describe('unit-lock-unreadable', function() {
         })
     })
 
+    describe('建立後寫不進內容', function() {
+
+        //以替身取代 fs 之各函數執行 fn,結束即還原;回傳 { r 或 e }
+        const withFs = (over, fn) => {
+            const orig = Object.fromEntries(Object.keys(over).map((k) => [k, fs[k]]))
+            Object.assign(fs, over)
+            try {
+                return { r: fn() }
+            }
+            catch (e) {
+                return { e }
+            }
+            finally {
+                Object.assign(fs, orig)
+            }
+        }
+        const fail = (code) => () => {
+            throw Object.assign(new Error(`injected ${code}`), { code })
+        }
+        //先照常關檔再拋錯:檔案已關閉而回報失敗
+        const closeThenFail = (code) => {
+            const close = fs.closeSync
+            return (fd) => {
+                close(fd)
+                fail(code)()
+            }
+        }
+        const again = (file) => {
+            const lock = acquireLock(file)
+            assert.equal(lock.ok, true, lock.message)
+            assert.deepEqual(lock.release(), OK)
+            assert.equal(fs.existsSync(file), false)
+        }
+
+        it('[write:失敗] 拋出原錯誤,不留下空鎖檔,亦不留下本行程之登記:可立即再取得', () => {
+            for (const code of ['ENOSPC', 'EIO', 'EBUSY']) {
+                const file = path.join(TMP, `write-${code}.lock`)
+                const a = withFs({ writeSync: fail(code) }, () => acquireLock(file))
+                assert.equal(a.e?.message, `injected ${code}`)
+                assert.equal(fs.existsSync(file), false)
+                assert.equal(inspectLock(file).state, 'none')
+                again(file)
+            }
+        })
+
+        it('[write:接管後失敗] 清除殘留後重建而寫不進去者同樣清除', () => {
+            const { file } = leave('write-takeover.lock', 'dead')
+            const a = withFs({ writeSync: fail('ENOSPC') }, () => acquireLock(file))
+            assert.equal(a.e?.code, 'ENOSPC')
+            assert.equal(fs.existsSync(file), false)
+            again(file)
+        })
+
+        it('[write:檔案已換] 寫入失敗時路徑上已是他人之鎖檔者不刪', () => {
+            const file = path.join(TMP, 'write-replaced.lock')
+            const other = JSON.stringify({ pid: process.ppid, at: Date.now(), staleMs: 3600000, nonce: 'other' })
+            const a = withFs({
+                writeSync: () => {
+                    fs.renameSync(file, `${file}.moved`)
+                    fs.writeFileSync(file, other, 'utf8')
+                    fail('ENOSPC')()
+                },
+            }, () => acquireLock(file))
+            assert.equal(a.e?.code, 'ENOSPC')
+            assert.equal(fs.readFileSync(file, 'utf8'), other)
+            fs.unlinkSync(file)
+            fs.unlinkSync(`${file}.moved`)
+        })
+
+        it('[write:識別不明] 取不到檔案識別(ino 為 0)、識別只有一部分相同,或查詢失敗者不刪,仍拋寫入之原錯誤', () => {
+            const st = (dev, ino) => () => ({ dev, ino })
+            const cases = {
+                'ino 為 0': { fstatSync: st(1n, 0n), lstatSync: st(1n, 0n) },
+                'dev 不同': { fstatSync: st(1n, 7n), lstatSync: st(2n, 7n) },
+                'ino 不同': { fstatSync: st(1n, 7n), lstatSync: st(1n, 8n) },
+                'fstat 失敗': { fstatSync: fail('EIO') },
+                'lstat 失敗': { lstatSync: fail('EACCES') },
+            }
+            for (const [label, over] of Object.entries(cases)) {
+                const file = path.join(TMP, 'write-unknown.lock')
+                const a = withFs({ writeSync: fail('ENOSPC'), ...over }, () => acquireLock(file))
+                assert.equal(a.e?.code, 'ENOSPC', label)
+                assert.equal(fs.existsSync(file), true, label)
+                fs.unlinkSync(file)
+            }
+        })
+
+        it('[write:清除失敗] 刪不掉或關檔又失敗者,仍拋寫入之原錯誤;被占用者重試,占用解除即刪得掉', () => {
+            const file = path.join(TMP, 'write-stuck.lock')
+            const a = withFs({ writeSync: fail('ENOSPC'), closeSync: closeThenFail('EIO') }, () => withError('unlinkSync', 'EIO', file, () => acquireLock(file)))
+            assert.equal(a.r.e?.code, 'ENOSPC')
+            assert.equal(a.r.hits, 1)
+            assert.equal(fs.existsSync(file), true)
+            fs.unlinkSync(file)
+
+            const b = withFs({ writeSync: fail('ENOSPC') }, () => withError('unlinkSync', 'EBUSY', file, () => acquireLock(file), 2))
+            assert.equal(b.r.e?.code, 'ENOSPC')
+            assert.deepEqual([b.r.hits, b.r.waits.length], [2, 2], '失敗 2 次,各等一次後第 3 次刪掉')
+            assert.equal(fs.existsSync(file), false)
+        })
+
+        it('[write:檔案已關] 寫入失敗後不留下開啟之檔案:每次皆關檔一次', () => {
+            const file = path.join(TMP, 'write-fd.lock')
+            const close = fs.closeSync
+            const closed = []
+            const a = withFs({
+                writeSync: fail('ENOSPC'),
+                closeSync: (fd) => {
+                    closed.push(fd)
+                    close(fd)
+                },
+            }, () => acquireLock(file))
+            assert.equal(a.e?.code, 'ENOSPC')
+            assert.equal(closed.length, 1)
+            assert.throws(() => fs.fstatSync(closed[0]), /EBADF/)
+        })
+
+        it('[close:失敗] 內容已寫入而關檔失敗者,拋出關檔之錯誤,清除自己寫入之鎖檔;路徑上已是他人之鎖檔者不刪', () => {
+            const file = path.join(TMP, 'close.lock')
+            const a = withFs({ closeSync: closeThenFail('EIO') }, () => acquireLock(file))
+            assert.equal(a.e?.code, 'EIO')
+            assert.equal(fs.existsSync(file), false)
+            again(file)
+
+            const other = JSON.stringify({ pid: process.ppid, at: Date.now(), staleMs: 3600000, nonce: 'other' })
+            const close = fs.closeSync
+            const b = withFs({
+                closeSync: (fd) => {
+                    close(fd)
+                    fs.closeSync = close
+                    fs.writeFileSync(file, other, 'utf8')
+                    fail('EIO')()
+                },
+            }, () => acquireLock(file))
+            assert.equal(b.e?.code, 'EIO')
+            assert.equal(fs.readFileSync(file, 'utf8'), other)
+            fs.unlinkSync(file)
+        })
+    })
+
     describe('刪不掉殘留之鎖檔', function() {
 
         const why = (code) => ({ ok: false, message: `另一個執行中（無法刪除殘留之鎖檔，系統錯誤碼 ${code}）`, code })

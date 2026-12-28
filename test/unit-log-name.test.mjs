@@ -56,6 +56,20 @@ describe('unit-log-name', function() {
         assert.deepEqual(outside(), [])
     })
 
+    it('[name:純空白] 半形、全形空白與定位字元之 runId、day、name 皆拒,不建資料夾、不改變現行日誌檔', () => {
+        const lg = createRunLogger({ root: ROOT, getISO, echo: false })
+        const file = lg.open('20260102000000')
+        for (const v of [' ', '   ', '　', '\t']) {
+            const isBad = (name) => (e) => e.message.startsWith(`invalid ${name}: must be `) && !e.message.includes(JSON.stringify(v))
+            assert.throws(() => lg.open(v, 'd'), isBad('runId'), JSON.stringify(v))
+            assert.throws(() => lg.open('r', v), isBad('day'), JSON.stringify(v))
+            assert.throws(() => lg.open('r', 'd', v), isBad('name'), JSON.stringify(v))
+        }
+        assert.throws(() => lg.open('　'), /^Error: invalid runId: must be a non-blank string$/)
+        assert.equal(lg.file, file)
+        assert.deepEqual(fs.readdirSync(ROOT), ['20260102'])
+    })
+
     it('[name:有效] 未給 day 取 runId 前 8 碼;day、name 為 undefined、null、空字串皆視為未給;中文與空白可用(對照)', () => {
         const lg = createRunLogger({ root: ROOT, getISO, echo: false })
         for (const v of [undefined, null, '']) assert.equal(lg.open('20260102000000', v, v), path.join(ROOT, '20260102', '20260102000000.log'))

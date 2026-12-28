@@ -10,7 +10,7 @@
 |---|---|---|
 | `rulebook.md`(本檔) | 總說明、集合層之寫入與 find、破壞性變更紀錄 | R1～R4、〈破壞性變更紀錄〉 |
 | `rulebook_runner.md` | 執行鎖、截止、預算、`HELD` 登記表、相依邊界、逾時未落定、階段政策、日誌檔名 | R5～R7、R13、R14、R18 |
-| `rulebook_input.md` | 傳給 wsemi 之值、數值設定、查表之鍵、無效參數訊息、布林、鍵之轉換、清單參數、外來錯誤 | R8～R12、R15～R17 |
+| `rulebook_input.md` | 傳給 wsemi 之值、數值設定、查表之鍵、無效參數訊息(含路徑之純空白)、布林、鍵之轉換(含兩側同鍵、`normalizeUrl` 之規則)、清單參數、外來錯誤、選項是否給了、設定只讀一次 | R8～R12、R15～R17、R19、R20 |
 
 ## R1 集合層寫入必檢查逐筆結果(fail-closed)
 
@@ -77,6 +77,14 @@
 
 ## 破壞性變更紀錄
 
+- **2026-12-28(晚於 1.0.94;改前、改後與使用端作法逐條列於 README〈Breaking changes〉;`normalizeItem(s)`、`normalizeUrl` 之輸出不變)**:
+  - **查詢側之主鍵**(R15):未經 `normalizeItem` 之原始項目直接交給 `has`／`peek`／`admit`／`mark`／`idOf` 者,`key` 為 `0`、`-0`、`0n` 時由「略過而取網址,或沒有鍵」改為 `'0'`;`key`、`canonicalUrl` 為純空白時由「沒有鍵」改為取下一順位。因此曾以此種原始項目直接 `admit`／`mark`(主鍵由網址算得)之既有記錄,同一原始項目不再對得上。
+  - **選項**(R19):`defineFetcher` 之 `role` 為空字串、`false`、`0`、`NaN` 者由靜默成為 `'list'` 改為拋 `ContractError`;`createRunLogger` 之 `echo` 為 `null`、`0`、空字串、`NaN` 者由關閉改為開啟。
+  - **路徑與檔名**(R11):`inspectLock`／`acquireLock` 之 `file`、`createRunLogger` 之 `root`、`createLogger` 之 `dir`、日誌檔名各段為純空白(路徑含純空白之段者亦同)一律改為拋錯,且不建出任何檔案。改前依空白之種類而異:全形與不換行空白建出空白名之檔案或資料夾;鎖檔給半形空白亦建出;`root`、`dir` 給半形空白者不拋錯也不寫日誌;檔名各段給半形空白者原即拒收。路徑之訊息字面不變;檔名各段為純空白者訊息為 `invalid <名稱>: must be a non-blank string`。
+  - **截止與預算**(R5、R9):`deadlineMsOf` 之 `limitMin` 逾 150119987579 者由 `Infinity` 或不精確之值改為拋錯,`floorMs` 逾安全整數者改用預設,回傳至少為 1;`capSeat` 對 `createContext` 未設截止之脈絡由回傳帶 `budgetMs` 之複本改為回傳原物件。
+  - **設定只讀一次**(R20):`createContext` 建立後改動 `opt.signal`,不再影響 `expired()`;`createIdentity` 之 `describe()` 同理。
+  - **執行鎖**(R6):鎖檔建立後寫不進內容者,清除本次所建之檔後拋原錯誤(原留下空檔,2 秒內再取得「鎖檔建立中」)。
+  - **`onItem`**(R17):項目拋錯時所收物件多 `fetcherId: ''`,與 `results` 相同。
 - **訊息與日誌之文字(晚於 1.0.92;wsemi 1.9.127 起)**:自身訊息為空而 `errors` 有多項者由第一項改為各項以 `; ` 相連(R17);限長之文字切點落在代理對中間者整對不取(R8)。`src` 之行為未改,皆由 wsemi 帶入。
 - **本次(w-orm-lmdb >= 1.0.41 起)**:`patch`/`replace` 寫入單筆失敗由靜默改為拋錯;`replace` 改為單一交易原子覆寫;`del` 回傳值語意改為「是否真的刪掉」(刪除不存在 id 回 `false`,原恆回 `true`;失敗改為拋錯,原回 `false`);`replace` 要求注入之 WOrm 支援 `merge:false`(w-orm-lmdb >= 1.0.41),否則拋錯.
 - **2026-11-02(r3pl,wsemi 第 3 輪下游先行)**:`oneline` 對 4 種舊寬鬆無效 `n`(`'0x10'`、`'0b11'`、`new Number(5)`、`new String('5')`)由「截斷」改為「不截斷」(依 `iseint` count 與 JSDoc「非有效值則不截斷」);站內呼叫端皆傳字面數字,無影響。詳見 R8.

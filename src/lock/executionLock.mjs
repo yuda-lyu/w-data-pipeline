@@ -171,7 +171,7 @@ function isAbsent(file) {
  * @returns {Object} 回傳 { state, pid, at, ageMs, staleMs, staleMsFrom:'holder'|'caller', alive, clockSkew, self }；
  *   無鎖檔時 pid／at／ageMs／alive 為 null；clockSkew 為 true 表示鎖時刻在未來(時鐘回撥),此時 ageMs 以 0 計；
  *   鎖檔存在而讀不到時 state 為 'held'、pid／at 為 null,另帶 readError(系統錯誤碼字串,如 'EBUSY';其他情形無此欄)
- * @throws {Error} file 非有效字串,或 opt、opt.staleMs 給了而無效時拋出
+ * @throws {Error} file 非有效路徑字串(空字串、純空白、含純空白之段、含 NUL 者亦同),或 opt、opt.staleMs 給了而無效時拋出
  *   (訊息 invalid opt: must be a readable object、invalid opt.staleMs: must be a positive integer (milliseconds))
  * @example
  * need test in nodejs.
@@ -182,8 +182,8 @@ function isAbsent(file) {
  */
 export function inspectLock(file, opt = {}) {
 
-    //check(路徑之判定取 wsemi chkPath：非空字串且不含 NUL;訊息為 R5 既定字面值，不改)
-    if (chkPath(file, 'file') !== '') {
+    //check(路徑之判定取 wsemi chkPath：非空字串、不含 NUL、非純空白且無純空白之段;訊息為 R5 既定字面值，不改)
+    if (chkPath(file, 'file', { nonBlank: true }) !== '') {
         throw new Error('inspectLock 需要 file（鎖檔路徑字串）')
     }
     opt = optOf(opt)
@@ -282,6 +282,57 @@ function releaserOf(file, key, nonce) {
 
 
 /**
+ * 清除本次剛建立而寫不進內容之鎖檔;不拋錯(呼叫端隨後拋出寫入之原錯誤),清不掉者逾空檔之寬限即可被接管
+ *
+ * 空檔沒有 nonce 可核對,故比對檔案識別(dev、ino):路徑上之檔與 fd 為同一檔者才刪,已換成他人之鎖檔、或取不到識別(ino 為 0)者不動。
+ * 須於關檔之前呼叫:檔案開著時其識別不會被新建之檔重用
+ *
+ * @param {String} file 輸入鎖檔路徑字串
+ * @param {Integer} fd 輸入本次建立鎖檔所得、尚未關閉之檔案描述子
+ */
+function dropCreated(file, fd) {
+    try {
+        retrySync(() => {
+            const own = fs.fstatSync(fd, { bigint: true })
+            const cur = fs.lstatSync(file, { bigint: true })
+            if (own.ino !== 0n && own.ino === cur.ino && own.dev === cur.dev) fs.unlinkSync(file)
+        }, RETRY_RELEASE, isBusy)
+    }
+    catch { /* 見上:不蓋過原錯誤 */ }
+}
+
+
+/**
+ * 將持鎖內容寫入剛建立之鎖檔並關檔;失敗者清除該鎖檔後拋出原錯誤,不使下一次取鎖被自己留下之檔擋住
+ *
+ * @param {String} file 輸入鎖檔路徑字串
+ * @param {String} key 輸入鎖檔之正規化鍵
+ * @param {Integer} fd 輸入本次建立鎖檔所得之檔案描述子
+ * @param {Object} token 輸入持鎖內容 { pid, at, staleMs, nonce }
+ */
+function writeToken(file, key, fd, token) {
+    try {
+        fs.writeSync(fd, JSON.stringify(token))
+    }
+    catch (e) {
+        dropCreated(file, fd)
+        try {
+            fs.closeSync(fd)
+        }
+        catch { /* 不蓋過寫入之原錯誤 */ }
+        throw e
+    }
+    try {
+        fs.closeSync(fd)
+    }
+    catch (e) {
+        releaserOf(file, key, token.nonce)() // 內容可能已寫入:依 nonce 核對為自己寫入者才刪(不拋錯)
+        throw e
+    }
+}
+
+
+/**
  * 取得單例執行鎖
  *
  * 本行程已取得而未釋放者一律回傳 ok:false(不看鎖檔是否還在)。其餘以 'wx' 原子建立鎖檔;已存在時以 inspectLock 判定:
@@ -303,9 +354,10 @@ function releaserOf(file, key, nonce) {
  * @param {Integer} [opt.staleMs=3600000] 輸入陳舊期限毫秒數正整數(數字字串亦收;給了而非正整數即拋錯,不建鎖檔;本次持鎖之宣告值；判定他人無宣告值之鎖檔時亦以此為準)，預設3600000(1小時)
  * @returns {Object} 回傳結果物件，取得時為 { ok:true, message:'', release:Function }，被占用時為 { ok:false, message:String }，
  *   因系統錯誤(鎖檔無法建立或讀取,或殘留之鎖檔無法刪除)而判為占用時為 { ok:false, message:String, code:String }，code 為系統錯誤碼(如 'EBUSY')
- * @throws {Error} file 非有效字串,或 opt、opt.staleMs 給了而無效時拋出
+ * @throws {Error} file 非有效路徑字串(空字串、純空白、含純空白之段、含 NUL 者亦同),或 opt、opt.staleMs 給了而無效時拋出
  *   (訊息 invalid opt: must be a readable object、invalid opt.staleMs: must be a positive integer (milliseconds));
- *   資料夾無法寫入等致鎖檔無法建立且確定不存在時,或刪除殘留之鎖檔得占用與權限以外之錯誤(如 EIO)時,拋出原系統錯誤
+ *   資料夾無法寫入等致鎖檔無法建立且確定不存在時,刪除殘留之鎖檔得占用與權限以外之錯誤(如 EIO)時,
+ *   或鎖檔建立後寫不進內容(如磁碟已滿)時,拋出原系統錯誤;末者先清除本次所建之鎖檔,故不會擋住下一次取鎖
  * @example
  * need test in nodejs.
  *
@@ -328,8 +380,8 @@ function releaserOf(file, key, nonce) {
  */
 export function acquireLock(file, opt = {}) {
 
-    //check(路徑之判定取 wsemi chkPath：非空字串且不含 NUL;訊息為 R5 既定字面值，不改)
-    if (chkPath(file, 'file') !== '') {
+    //check(路徑之判定取 wsemi chkPath：非空字串、不含 NUL、非純空白且無純空白之段;訊息為 R5 既定字面值，不改)
+    if (chkPath(file, 'file', { nonBlank: true }) !== '') {
         throw new Error('acquireLock 需要 file（鎖檔路徑字串）')
     }
     opt = optOf(opt)
@@ -355,12 +407,7 @@ export function acquireLock(file, opt = {}) {
             }
         }
         if (fd !== null) {
-            try {
-                fs.writeSync(fd, JSON.stringify(token))
-            }
-            finally {
-                fs.closeSync(fd)
-            }
+            writeToken(file, key, fd, token)
             HELD.set(key, token.nonce)
             return { ok: true, message: '', release: releaserOf(file, key, token.nonce) }
         }

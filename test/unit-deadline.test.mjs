@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict'
 import { parseIsoDuration, deadlineMsOf, DEADLINE_MARGIN_MS, DEADLINE_FLOOR_MS } from '../src/budget/deadline.mjs'
+import { definePipeline } from '../src/core/definePipeline.mjs'
 
 describe('unit-deadline', function() {
 
@@ -51,6 +52,30 @@ describe('unit-deadline', function() {
             assert.throws(() => deadlineMsOf(bad), /^Error: invalid limitMin: must be a non-negative number \(minutes\)$/, String(bad))
         }
         assert.equal(deadlineMsOf('20'), deadlineMsOf(20), '數字字串 → 同數字')
+    })
+
+    it('[limitMin:上限] 換算毫秒後逾安全整數者拋錯,不回 Infinity;上限本身可用,且可交給 definePipeline', () => {
+        const MAX = 150119987579 // floor((2^53 − 1) / 60000)
+        for (const big of [MAX + 1, MAX + 0.001, 2 ** 53, 1e305, Number.MAX_VALUE, '1e305']) {
+            assert.throws(() => deadlineMsOf(big), (e) => e.constructor === Error && e.message === 'invalid limitMin: must be at most 150119987579 (minutes)', String(big))
+        }
+        const v = deadlineMsOf(MAX, { marginMs: 0 })
+        assert.equal(v, MAX * 60_000)
+        assert.ok(Number.isSafeInteger(v))
+        definePipeline({ name: 'j', stages: [{ name: 'a', run: () => 1 }], deadlineMs: v })
+    })
+
+    it('[limitMin:超長時距] parseIsoDuration 之結果過大者,交給 deadlineMsOf 即拋錯', () => {
+        for (const s of ['PT99999999999999H', `PT${'9'.repeat(400)}M`]) {
+            assert.throws(() => deadlineMsOf(parseIsoDuration(s)), /^Error: invalid limitMin: must be /)
+        }
+    })
+
+    it('[floorMs:範圍] 逾安全整數者視為未給、用預設;不足 1 毫秒者仍回 1,不回 0(0 為不設截止)', () => {
+        for (const floorMs of [2 ** 53, 1e305, '1e305']) assert.equal(deadlineMsOf(5, { floorMs }), 600_000, String(floorMs))
+        assert.equal(deadlineMsOf(5, { floorMs: Number.MAX_SAFE_INTEGER }), Number.MAX_SAFE_INTEGER)
+        for (const floorMs of [0.3, 0.001, 0.5, 1]) assert.equal(deadlineMsOf(0, { floorMs }), 1, String(floorMs))
+        assert.equal(deadlineMsOf(5, { floorMs: 1500.4 }), 1500)
     })
 
 })

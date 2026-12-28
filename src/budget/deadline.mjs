@@ -15,6 +15,9 @@ export const DEADLINE_MARGIN_MS = 360_000
 /** 截止之下限(毫秒) */
 export const DEADLINE_FLOOR_MS = 600_000
 
+/** 排程上限分鐘數之上限:換算成毫秒後仍為安全整數之最大整數分鐘(約 28 萬年);再大者會算出 Infinity 或不精確之值 */
+const MAX_LIMIT_MIN = Math.floor(Number.MAX_SAFE_INTEGER / 60_000)
+
 /**
  * 解析 ISO-8601 時距(僅 PT…H…M…S)為分鐘數
  *
@@ -37,12 +40,12 @@ export function parseIsoDuration(s) {
 /**
  * 由排程上限推導整輪截止毫秒數:max(下限, round(上限分鐘 × 60000) − 邊際)
  *
- * @param {Number} limitMin 輸入排程上限分鐘數(非負有限數，數字字串亦收)
+ * @param {Number} limitMin 輸入排程上限分鐘數(0～150119987579，可帶小數，數字字串亦收)
  * @param {Object} [opt={}] 輸入設定物件(須為一般物件;null、陣列、類別實例、Map 等視為未給)
  * @param {Number} [opt.marginMs=DEADLINE_MARGIN_MS] 輸入安全邊際毫秒數(非負，數字字串亦收)，非有效值用預設 360000
- * @param {Number} [opt.floorMs=DEADLINE_FLOOR_MS] 輸入截止下限毫秒數(正數，數字字串亦收)，非有效值用預設 600000
- * @returns {Number} 回傳截止毫秒數(正整數)
- * @throws {Error} limitMin 未給或非非負有限數時拋出(訊息 invalid limitMin: must be …，不含傳入值)
+ * @param {Number} [opt.floorMs=DEADLINE_FLOOR_MS] 輸入截止下限毫秒數(正數且不逾安全整數 9007199254740991，數字字串亦收)，非有效值用預設 600000
+ * @returns {Number} 回傳截止毫秒數(正整數，至少 1)
+ * @throws {Error} limitMin 未給、非非負有限數或逾 150119987579 時拋出(訊息 invalid limitMin: must be …，不含傳入值)
  * @example
  * console.log(deadlineMsOf(20), deadlineMsOf(55), deadlineMsOf(5))
  * // => 840000 2940000 600000
@@ -57,13 +60,16 @@ export function deadlineMsOf(limitMin, opt = {}) {
 
     //check(數值設定之判讀集中於 util/numSetting，規則帳本 R9;必給,故未給亦拋)
     const limit = needNum(limitMin, 'minutes', 'limitMin', Error)
+    if (limit > MAX_LIMIT_MIN) throw new Error(`invalid limitMin: must be at most ${MAX_LIMIT_MIN} (minutes)`) // 必給參數超出範圍即拋(規格 K3)
     if (!isPlainObj(opt)) {
         opt = {} // opt 須為一般物件(規格 V4):null、陣列、類別實例、Map 等視為未給
     }
     const marginMs = readNum(opt.marginMs, 'ms', DEADLINE_MARGIN_MS)
-    const floorMs = readNum(opt.floorMs, 'posMs', DEADLINE_FLOOR_MS)
+    const floor = readNum(opt.floorMs, 'posMs', DEADLINE_FLOOR_MS)
+    const floorMs = floor > Number.MAX_SAFE_INTEGER ? DEADLINE_FLOOR_MS : floor // 選項超出範圍視為未給(規格 K3)
 
-    return Math.round(Math.max(floorMs, Math.round(limit * 60_000) - marginMs))
+    // 至少 1:下限不足 0.5 毫秒者取整後為 0,而截止 0 之意義是不設限
+    return Math.max(1, Math.round(Math.max(floorMs, Math.round(limit * 60_000) - marginMs)))
 }
 
 export default { parseIsoDuration, deadlineMsOf, DEADLINE_MARGIN_MS, DEADLINE_FLOOR_MS }

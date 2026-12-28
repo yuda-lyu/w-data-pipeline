@@ -2,6 +2,7 @@ import assert from 'assert'
 import fs from 'fs'
 import WOrm from 'w-orm-lmdb/src/WOrmLmdb.mjs' //ORM由外部注入(依賴注入), 見openCollection.mjs檔頭
 import WDataPipeline from '../src/WDataPipeline.mjs'
+import { mkLog } from './tools/testKit.mjs'
 
 
 let { defineFetcher, createFetcherRegistry, runListFetch, runDetailFetch, createSeenStore, normalizeItems, normalizeContent, ContractError } = WDataPipeline
@@ -22,6 +23,15 @@ describe('fetch-runner', function() {
             assert.throws(() => defineFetcher({ id: 'a' }), ContractError)
             assert.throws(() => defineFetcher({ id: 'a', role: 'lists', fetch: () => [] }), ContractError)
             assert.throws(() => defineFetcher({ id: 'a', fetch: () => [], timeoutMs: 1.5 }), ContractError)
+        })
+
+        it('role 未給(undefined、null)為 list; 給了而非 list、detail 者(含空字串、false、0、NaN)皆拋 ContractError', function() {
+            let make = (o) => defineFetcher({ id: 'a', fetch: () => [], ...o })
+            for (let o of [{}, { role: undefined }, { role: null }, { role: 'list' }]) assert.strictEqual(make(o).role, 'list')
+            assert.strictEqual(make({ role: 'detail' }).role, 'detail')
+            for (let role of ['', false, 0, NaN, true, 'List', ['list']]) {
+                assert.throws(() => make({ role }), (e) => e instanceof ContractError && e.message === 'invalid fetcher[a].role: must be \'list\' or \'detail\'', String(role))
+            }
         })
 
     })
@@ -262,17 +272,25 @@ describe('fetch-runner', function() {
             assert.deepStrictEqual(calls, ['s1'])
         })
 
-        it('onSource 回調拋錯不影響結果, 且記於 settledError 呈報', async function() {
+        it('onSource 回調拋錯不影響結果, 且逐來源記一則 error 日誌(帶來源與原因); 未拋錯者不記', async function() {
             let registry = createFetcherRegistry([
                 { id: 'sim', role: 'list', kinds: ['sim'], fetch: (src) => src.items },
             ])
+            let L = mkLog()
             let r = await runListFetch({
-                sources: [{ id: 's1', kind: 'sim', items: [{ url: 'https://example.com/x' }] }],
+                sources: [
+                    { id: 's1', kind: 'sim', items: [{ url: 'https://example.com/x' }] },
+                    { id: 's2', kind: 'sim', items: [{ url: 'https://example.com/y' }] },
+                ],
                 registry,
-                onSource: () => { throw new Error('統計寫入失敗') },
+                log: L.log,
+                onSource: (x) => {
+                    if (x.source.id === 's1') throw new Error('統計寫入失敗')
+                },
             })
-            assert.strictEqual(r.results[0].ok, true) //回調失敗不改判來源成敗
-            assert.strictEqual(r.stats.fresh, 1)
+            assert.deepStrictEqual(r.results.map((x) => x.ok), [true, true]) //回調失敗不改判來源成敗
+            assert.strictEqual(r.stats.fresh, 2)
+            assert.deepStrictEqual(L.of('error'), ['來源[s1] 的 onSource 回調失敗（統計未寫回）：統計寫入失敗'])
         })
 
     })

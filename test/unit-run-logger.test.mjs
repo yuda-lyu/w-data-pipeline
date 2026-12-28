@@ -94,6 +94,34 @@ describe('unit-run-logger', function() {
         assert.deepEqual(out, ['[T] WARN  before open', '[T] INFO  a', '[T] ERROR b'], 'INFO／WARN 補一空白對齊 ERROR(解析端據此)')
     })
 
+    it('[echo:判定] 只有 false 關閉 stdout;undefined、null 為未給,其餘無效值用預設 true;createRunLogger 與 createLogger 相同', () => {
+        const clock = { stamp8: () => '20260102030405', iso8: () => 'T' }
+        const makers = {
+            createRunLogger: (o) => createRunLogger({ root: `${TMP}/echo-a`, getISO: () => 'T', ...o }),
+            createLogger: (o) => createLogger('run', { dir: `${TMP}/echo-b`, clock, ...o }),
+        }
+        const got = []
+        const want = []
+        const orig = console.log
+        for (const [name, make] of Object.entries(makers)) {
+            for (const o of [{}, ...[true, undefined, null, 0, '', NaN, 'false', 1, {}, false].map((echo) => ({ echo }))]) {
+                const out = []
+                console.log = (m) => out.push(m)
+                try {
+                    make(o).info('x')
+                }
+                finally {
+                    console.log = orig
+                }
+                const label = `${name} ${'echo' in o ? `${typeof o.echo} ${String(o.echo)}` : '無此鍵'}`
+                got.push([label, out])
+                want.push([label, o.echo === false ? [] : ['[T] INFO  x']])
+            }
+        }
+        assert.equal(got.length, 22)
+        assert.deepEqual(got, want)
+    })
+
     it('[新增] 兩套方法名為同一函數:info＝log、warn＝logWarn、error＝logError;createLogger 全部沿用', () => {
         const lg = createRunLogger({ root: `${TMP}/log-alias`, getISO: () => 'T', echo: false })
         assert.equal(lg.info, lg.log)

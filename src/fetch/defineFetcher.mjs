@@ -22,7 +22,7 @@ const ROLES = new Set(['list', 'detail'])
  *
  * @param {object} spec
  * @param {string} spec.id                    抓取器識別（清單內須唯一，日誌與統計用）
- * @param {'list'|'detail'} [spec.role='list']
+ * @param {'list'|'detail'} [spec.role='list'] 角色；undefined、null 為未給，其他值（含空字串、false、0）即拋
  * @param {Function} spec.fetch               實作：list → (source, ctx, opt)；detail → (item, ctx, opt)。
  *                                            opt 為 { signal, attempt }：signal 是本次嘗試的 AbortSignal
  *                                            （逾時當下觸發，合作式取消，見 attemptFetch.mjs）；
@@ -44,7 +44,7 @@ export function defineFetcher(spec) {
     const id = String(spec?.id || '').trim()
     if (!id) throw new ContractError('抓取器缺少 id')
 
-    const role = spec.role || 'list'
+    const role = spec.role ?? 'list' // 不用 ||：''、false、0 等會靜默成為 list，該抓取器即處理錯的對象
     if (!ROLES.has(role)) throw new ContractError(`invalid fetcher[${id}].role: must be 'list' or 'detail'`)
     if (typeof spec.fetch !== 'function') throw new ContractError(`抓取器[${id}] 缺少 fetch 函數`)
     if (spec.match !== undefined && typeof spec.match !== 'function') {

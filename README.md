@@ -44,7 +44,7 @@ A pipeline framework for data fetching, deduplication and staged processing.
 | WDataPipeline.openCollection | opt | 開啟一個集合（去重檢測器的儲存底座）。用完務必 close()。 |
 | WDataPipeline.withCollections | opt, fn | 開啟多個集合並在結束後一律關閉（即使中途拋錯；開到一半失敗者，已開啟之集合亦全部關閉後才拋出原錯）。 |
 | WDataPipeline.resolveKeyOf | keyOf | 解析 keyOf 設定為函數。 |
-| WDataPipeline.normalizeUrl | url, [opt] | 正規化 URL：去 hash、去追蹤參數、去尾斜線。 |
+| WDataPipeline.normalizeUrl | url, [opt] | 正規化 URL：去 hash、去追蹤參數、去結尾之斜線。 |
 | WDataPipeline.unwrapRedirectUrl | url, [rules] | 解開轉址連結，取出真實網址；無規則命中即原樣回傳。 |
 | WDataPipeline.isHttpUrl | url | 是否為可抓取的 http(s) 網址（去重與抓取的最低門檻）：以 http:// 或 https:// 起首、可解析且不含控制字元（空白類者除外）。 |
 | WDataPipeline.mapLimit | items, fn, [opt] | 限併發的逐項處理，單項失敗不影響其他項。 |
@@ -307,7 +307,7 @@ console.log(report.unsettled)
 | `deadlineMs` | 0 以上之安全整數毫秒（0 ＝ 不設限） |
 | `staleMs` | 1 以上之整數毫秒（預設 3600000） |
 | `maxTextChars`、`maxItems`、`minTextChars` | 0 以上之整數（`minTextChars` 預設 1） |
-| `marginMs`、`reserveMs`、`floorMs` | 非負數（`floorMs` 為正數）；`reserveOf` 之保留、`deadlineMsOf` 之邊際與下限 |
+| `marginMs`、`reserveMs`、`floorMs` | 非負數（`floorMs` 為正數，且不逾 9007199254740991）；`reserveOf` 之保留、`deadlineMsOf` 之邊際與下限 |
 
 - 接受十進位數字字串（如 `'1000'`，轉為數字），不接受 `'0x10'`、`Infinity`、`NaN`、小數（整數類）、負數、包裝物件、逾上限者；`undefined`／`null` 視同未給，用預設。
 - **定義期欄位**（`defineFetcher`、`defineStage`、`definePipeline` 之 `timeoutMs`、`retries`、`retryDelayMs`、`deadlineMs`）給了而無效，立即拋 `ContractError`，訊息為 `invalid <名稱>: must be <種類描述>`（不含傳入之值）。
@@ -318,9 +318,10 @@ console.log(report.unsettled)
 - 漏寫 `await` 或 `Promise.all` 而遭拒收之 Promise，其後失敗者不會另外成為未處理之拒絕而結束行程。涵蓋：上列清單參數本身；`sources`、`items` 與抓取器、`filter` 回傳之陣列之元素（`mapLimit` 之元素一律照常交給工作函數，不在內）；內文抓取器回傳之 `links` 之元素；`match`、`toRecord`、`keyOf`、`identityOf` 之回傳（後兩者回傳陣列者，含其元素）；`reserveMsOf` 所收函數與 `createLogger` 之 `clock.stamp8()` 之回傳；`mark` 之兩個參數；`patch` 之 `id` 與 `fields`；`replace` 之記錄；`get`、`del` 之 `id`。不涵蓋：記錄內個別欄位之值（如項目之 `title`、來源之 `name`、抓取結果之 `text`，以及 `links` 本身即為 Promise 者）；設定期之參數（`createFetcherRegistry` 之抓取器清單、`definePipeline` 之 `stages`、`createIdentity` 之 `keyOf` 等）；直接把 Promise 當單一參數傳給純函數者（`has`、`normalizeItem`、`normalizeContent`、`normalizeUrl` 等）；抓取器逾時之後才回來之結果。
 - 主鍵策略 `keyOf` 只認 `'raw'`、`'asis'`、`'normalized'`、`'unwrapped'` 或自訂函數；其餘（含 `'toString'`、`'constructor'`、`'__proto__'` 等繼承名稱，以及非字串）一律拋 `ContractError`，訊息列出可用策略名，不回顯所給之值。四種策略對同一輸入算出之主鍵與先前版本逐字相同。
 - 自訂之 `keyOf` 須同步回傳字串或有限數字（以其文字為主鍵）；回傳 `undefined`、`null`、`false` 或空字串者，該筆視為沒有主鍵而列入 `invalid`。回傳其他值（Promise、物件、陣列、`true`、函數、`NaN`、`Infinity`）是函數寫錯，不是資料之問題，拋 `ContractError`：`invalid return value of keyOf: must be a string or a finite number`；於 `runListFetch` 內為該來源失敗（`reason: 'throw'`）。自訂之 `identityOf` 同此規則（訊息為 `invalid return value of identityOf: …`），另收只含一個字串或數字之陣列；某一筆沒有自然鍵時回傳空字串、`undefined`、`null` 或 `false` 皆可，故 `(it) => typeof it.extra?.guid === 'string' && it.extra.guid` 之寫法可用。經 `runListFetch`、`normalizeItems` 時，`identityOf` 收到的是正規化後之項目，只有 `key`、`url`、`title`、`extra` 等欄位；抓取器之自訂欄位須放進 `extra`，直接寫 `it.guid` 取不到值，每一筆都會視為沒有主鍵。
-- 主鍵與自然鍵只收字串與數字（含 BigInt），以及只含一個字串或數字之陣列（取其元素；XML 解析器常把每個欄位包成陣列），`url` 為陣列者同此規則。物件（如 `{ '#text': 'g1' }`）、布林、`Date`、空陣列、多元素陣列與元素為其他型別之陣列視為沒有 `key`，改以網址識別；兩者皆無者為無效項目。請先取出文字再放進 `key`。
+- 主鍵與自然鍵只收字串與數字（含 BigInt），以及只含一個字串或數字之陣列（取其元素；XML 解析器常把每個欄位包成陣列），`url` 為陣列者同此規則。物件（如 `{ '#text': 'g1' }`）、布林、`Date`、空陣列、多元素陣列與元素為其他型別之陣列視為沒有 `key`，改以網址識別；兩者皆無者為無效項目。請先取出文字再放進 `key`。`key` 為 `0` 者是有效之鍵 `'0'`，純空白者視為沒有；未經 `normalizeItem` 之原始項目直接交給去重檢測器（`has`、`peek`、`admit`、`mark`）者，此判定相同，與入庫時之主鍵一致。
 - 單一項目不合格不影響同一來源之其餘項目：主鍵無法入庫者（超過 1000 bytes、含 NUL 或不成對之代理字元）列入 `invalid` 並附原因，雜湊類策略因自然鍵含不成對之代理字元而算不出主鍵者原因相同；欄位之值無法轉為文字者（例如部分 XML 解析器產出之無原型物件）亦只有該項列入 `invalid`，原因為「項目欄位無法轉為文字」（單獨呼叫 `normalizeItem` 則拋原錯誤）；來源記錄本身之 `id`、`name`、`kind`、`lang` 無法轉為文字者屬來源設定寫錯，該來源記為失敗並帶原因；例外：來源或項目之 `fetcher`，以及須用來找抓取器之 `kind`，無法轉為文字者於開工前即整輪拋錯；`runListFetch`、`runDetailFetch` 之日誌標籤遇無法轉為文字之欄位時改用下一個欄位或固定字樣，不影響結果；`normalizeItem`（`runListFetch` 對每一項皆用它）之文字欄位含不成對之代理字元者（emoji 被從中切斷所致）換成 U+FFFD 而照收，`maxTextChars` 亦不從 emoji 中間截斷，故長度可能比上限少 1。`extra`、`toRecord` 所加之欄位，以及直接交給 `admit` 之記錄不轉換，須自行確保可入庫。直接呼叫集合層之函數者，主鍵無法入庫時拋 `ContractError`。
 - `normalizeUrl` 剝除之查詢參數由 `dropParams`（正規式，或正規式之陣列）決定，任一命中參數名即剝除，空陣列為不剝除，給了而非正規式即拋 `ContractError`。**預設樣式以前綴比對**（`utm_`、`fbclid`、`gclid`、`ref`、`source`），故 `refid`、`reference`、`sourceId` 等也會被剝除，只差這些參數之網址會得到同一個主鍵；須保留者自給 `dropParams`，去重檢測器經 `keyOpt.normalizeUrlOpt.dropParams` 傳入。預設樣式不會更動，以免既有資料庫之主鍵改變。
+- `normalizeUrl` 去結尾斜線時看整串網址，不看路徑：去 hash 與追蹤參數之後，整串以 `/` 結尾且路徑不是 `/` 者去掉一個。故 `/a/` 得 `/a`；`/a/?id=1` 不變，與 `/a?id=1` 為不同之主鍵；`/s?next=/foo/` 得 `/s?next=/foo`，去掉的是參數值結尾之 `/`。此規則同樣不會更動。結果只作識別，可能與原網址指到不同頁面，抓取一律用項目之 `url`（抓取器收到的即為原網址），不用 `canonicalUrl`。
 - 無效參數之錯誤訊息為英文 `invalid <名稱>: must be <種類描述>`，不含傳入之路徑、網址或資料內容；僅「鎖與日誌之既有訊息字面」（見〈執行鎖之預設實作〉與〈日誌之預設實作〉）維持不變。
 
 ## Compatibility
@@ -366,7 +367,7 @@ if (report.lockSkipped) {
 }
 ```
 
-- **取得與釋放**：以 `'wx'`（`O_CREAT|O_EXCL`）原子建立鎖檔；已存在時以 `inspectLock` 判定，可接管者（`corrupt`／`dead`／`stale`）刪除後再建立一次，判定當下已無鎖檔（`none`）者不刪檔而直接再建立一次（至多兩回合，不迴圈；兩個行程同時接管同一把殘留或陳舊之鎖時可能都取得，見已知限制②）；父目錄不存在自動建立。鎖檔被其他程式短暫占用而建不出來、讀不到，或刪不掉可接管之鎖檔時，每一步皆同步重試數次（各合計不逾 100 毫秒）；重試刪除之前重新判定，不會刪到等待期間他行程新建之鎖。
+- **取得與釋放**：以 `'wx'`（`O_CREAT|O_EXCL`）原子建立鎖檔；已存在時以 `inspectLock` 判定，可接管者（`corrupt`／`dead`／`stale`）刪除後再建立一次，判定當下已無鎖檔（`none`）者不刪檔而直接再建立一次（至多兩回合，不迴圈；兩個行程同時接管同一把殘留或陳舊之鎖時可能都取得，見已知限制②）；父目錄不存在自動建立。鎖檔被其他程式短暫占用而建不出來、讀不到，或刪不掉可接管之鎖檔時，每一步皆同步重試數次（各合計不逾 100 毫秒）；重試刪除之前重新判定，不會刪到等待期間他行程新建之鎖。建立後寫不進內容（如磁碟已滿）者拋出原系統錯誤，並清除本次所建之鎖檔（核對路徑上仍是同一檔才刪），下一次取鎖不會被它擋住。`file` 為空字串、純空白、含純空白之段或含 NUL 者拋「需要 file」之錯誤。
 - **`release()`**：只在鎖檔 nonce 仍為自己時才刪檔，被接管後晚到的 `release` 不會刪掉接管者的鎖。回傳 `{ ok, message }` 而不拋錯：已刪除、鎖檔已不存在或已非自己之鎖者 `ok` 為 `true`；被占用者同步重試數次（合計不逾 250 毫秒）仍刪不掉，或遇其他系統錯誤者 `ok` 為 `false`，`message` 為「鎖檔未能刪除（系統錯誤碼 X，&lt;file&gt;）」，此時占用解除後本行程可接管該殘留之鎖，他行程則須等本行程結束或逾 `staleMs`。重複呼叫者第 2 次起不動檔案。`definePipeline` 收到 `ok: false` 或 `release` 拋錯時記 warn「釋放執行鎖失敗」，不影響該輪之結果；自訂鎖之 `release` 不回傳者視為成功。
 - **陳舊期限由持鎖者宣告**：鎖檔記 `{ pid, at, staleMs, nonce }`，他人判定一律以持鎖者宣告之 `staleMs` 為準（長時執行宣告數百分鐘、每小時輪次宣告 65 分共用一把鎖時，輪次不會於 65 分後接管仍在跑的長時執行）；鎖檔無宣告值或宣告值不合理（非正整數、逾 7 天）時退回取鎖者之 `opt.staleMs`；`opt.staleMs` 須為正整數毫秒（數字字串亦收），未給取 3600000，給了而無效（`Infinity`、`'0x10'`、小數、逾 4294967295 等）即拋 `invalid opt.staleMs: must be a positive integer (milliseconds)`，`opt` 不是一般物件則拋 `invalid opt: must be a readable object`，皆不動鎖檔。持鎖行程是否存活以 wsemi `isPidAlive` 判定（只有 `ESRCH` 判死，無法判定者視為存活，不搶鎖）。
 - **同一行程也互斥**：同一行程內第二次取同一把鎖回 `ok:false`，訊息為「本行程已持有此鎖（&lt;file&gt;）：同一行程內不可重複取得」，不看鎖檔是否還在：逾期而被他行程接管並釋放後，原取得者之工作可能仍在執行，故未呼叫 `release` 之前仍不可再取得；此時人工刪除鎖檔無效，須重啟該行程；鎖檔 pid 為本行程但 nonce 不在行程內登記表者視為前一個同 pid 行程之殘留（可接管）。登記表為**模組級單一份**，故同一行程內取用同一把鎖者須用同一份本模組（主入口與深層路徑匯入者即為同一份；兩份實作各有自己的登記表，混用會互判殘留而接管）。
@@ -382,7 +383,7 @@ let limitMin = parseIsoDuration('PT20M') //ISO-8601 時距(只認 PT…H…M…S
 let pl = definePipeline({ name: '抓取彙整', stages: [ /* ... */ ], deadlineMs: deadlineMsOf(limitMin) }) //20 分鐘 → 840000 毫秒
 ```
 
-- `deadlineMsOf(limitMin, { marginMs, floorMs })` ＝ `max(floorMs, round(limitMin × 60000) − marginMs)`，一律取整（下游對非整數各自靜默失效）。`DEADLINE_MARGIN_MS` ＝ 360000（6 分，吸收排程端啟動延遲、子程序強殺保險與單次外部呼叫超出其逾時之量），`DEADLINE_FLOOR_MS` ＝ 600000（上限很短時寧可讓排程上限去截斷，不讓每段都因預算為負而不開工）；`limitMin` 須為非負數（數字字串亦收），否則拋 `invalid limitMin: must be a non-negative number (minutes)`；`opt` 非物件視為 `{}`，無效之 `marginMs`（非負數）／`floorMs`（正數）用預設（數字字串亦收）。
+- `deadlineMsOf(limitMin, { marginMs, floorMs })` ＝ `max(floorMs, round(limitMin × 60000) − marginMs)`，一律取整（下游對非整數各自靜默失效）。`DEADLINE_MARGIN_MS` ＝ 360000（6 分，吸收排程端啟動延遲、子程序強殺保險與單次外部呼叫超出其逾時之量），`DEADLINE_FLOOR_MS` ＝ 600000（上限很短時寧可讓排程上限去截斷，不讓每段都因預算為負而不開工）；`limitMin` 須為非負數（數字字串亦收），否則拋 `invalid limitMin: must be a non-negative number (minutes)`；逾 150119987579（換算成毫秒後超出安全整數）者拋 `invalid limitMin: must be at most 150119987579 (minutes)`；`opt` 非物件視為 `{}`，無效之 `marginMs`（非負數）／`floorMs`（正數，且不逾安全整數）用預設（數字字串亦收）。回傳至少為 1，不會是 0（`deadlineMs` 之 0 為不設限）。
 - `parseIsoDuration` 時、分、秒三段皆認（只抓 `PT(\d+)M` 會把 `PT1H30M` 解成 30 分而讓截止靜默走偏）。
 
 ### 各段只經 budgetOf(ctx) 消費剩餘時間
@@ -399,7 +400,7 @@ run: async (ctx) => {
 ```
 
 - `budgetOf(ctx)` 回 `{ expired, remainingMs, shouldStop, capMs, capSeat }`：`remainingMs()` 無截止回 `Infinity`、負值夾 0、非有限值視為無截止；`capMs(ms)` 以剩餘封頂（下限 1，`ms` 為正數或數字字串才是請求，非正數與無效值視為無要求；無截止原樣回傳 `ms`）。
-- **`capSeat(seat)` 為何用 getter**：回傳席位物件之淺拷貝，並把 `budgetMs` 定義為 getter（可列舉）。工作流（如 w-dispatch-ai）於各席位**開工當下**才展開席位規格（`{...seat}`），getter 在那一刻求值，序列後段席位自然拿到當時之剩餘時間；若在工作流開工時就算成數字，後段席位拿到的是數十分鐘前的值，截止切不到它。無截止或 `seat` 非物件時原樣回傳。本函數只對席位物件做鴨子型別之淺拷貝，不 import w-dispatch-ai。
+- **`capSeat(seat)` 為何用 getter**：回傳席位物件之淺拷貝，並把 `budgetMs` 定義為 getter（可列舉）。工作流（如 w-dispatch-ai）於各席位**開工當下**才展開席位規格（`{...seat}`），getter 在那一刻求值，序列後段席位自然拿到當時之剩餘時間；若在工作流開工時就算成數字，後段席位拿到的是數十分鐘前的值，截止切不到它。無截止（含 `createContext` 未設 `deadlineMs` 者）或 `seat` 非物件時回傳原物件，不是複本。本函數只對席位物件做鴨子型別之淺拷貝，不 import w-dispatch-ai。
 - `reserveOf(ctx, reserveMs)`（`reserveMs` 為非負數，數字字串亦收，未給、0 或無效視為 0）：選配段之子預算，`remainingMs()` ＝ 整輪剩餘 − 保留（不得吃進後段之最低時間），`canStart(minMs)` ＝ 未逾期且剩餘 ≥ `minMs`（`minMs` 為正數或數字字串，無效視為 0），`shouldStop(minMs)` ＝ `!canStart`。
 - `reserveMsOf(v, where)`：保留時間之正規化——未給為 `() => 0`；非負數（數字字串亦收）→ 常數函數；函數 → 包一層檢查回傳（回傳須為非負數，否則呼叫時拋）；其餘拋錯，訊息為 `invalid <where>: must be a non-negative number (milliseconds)`，帶 `where` 出處而不回顯傳入值。
 
@@ -414,12 +415,29 @@ let pl = definePipeline({ name: '抓取彙整', stages: [ /* ... */ ], log: lg }
 - **格式即契約**：排程執行沒有 console，日誌是唯一的事後診斷來源，消費端之巡檢依此格式（檔名 `{day}/{stamp}-{name}.log`、行首 `[ISO 時間] 等級 訊息`、等級字面 `INFO `／`WARN `／`ERROR` 補成五字元對齊）解析逐輪統計——改動格式須連動其解析端。
 - **每次執行獨立成檔**：排程與手動執行會交錯發生，混在同一檔內時，事後要看「某一次執行到底怎麼了」得先從時間戳挑行，而長步驟跨越數分鐘、兩次執行的行必然互相穿插；一次一檔可精準讀取該次完整歷程，「列出最近 N 次執行」也變成 `ls`。
 - **open 與建立分離**：`createRunLogger({ root, getISO, echo })` 建立後須 `open(runId, day?, name?)` 才落檔（`{root}/{day||runId前8碼}/{runId}[-{name}].log`）；行程層級安全網（`uncaughtException`／`unhandledRejection`）須在最早期掛上，那時尚未決定 runId、也沒有檔案可寫，故 open 之前的訊息仍輸出 stdout 而不拋錯，open 之後才落檔。`createLogger(name, { dir, clock, echo })` 於建構期即知 stamp 與 name，故包一層立即 open；兩者共用同一份 write，另附 `now`（本次 stamp）、`elapsed()`（自建構以來秒數，一位小數）、`cliFail(r)`（`錯誤` ＋ 嘗試次數 ＋ stderr 前 300 字，委派 wsemi `execCliFailDetail`）。
-- **檔名須為單一片段**：`open` 之 `runId`、`day`、`name` 與 `createLogger` 之 `name` 不得含路徑分隔、冒號等檔名禁用字元，亦不得為 `..` 或 Windows 保留名，否則拋 `invalid <名稱>: must be …` 且不建立任何資料夾；否則日誌會寫到日期夾之外，或於 Windows 寫進替代資料流而檔案大小為 0。
+- **檔名須為單一片段**：`open` 之 `runId`、`day`、`name` 與 `createLogger` 之 `name` 不得含路徑分隔、冒號等檔名禁用字元，亦不得為純空白、`..` 或 Windows 保留名，否則拋 `invalid <名稱>: must be …` 且不建立任何資料夾；否則日誌會寫到日期夾之外，或於 Windows 寫進替代資料流而檔案大小為 0。
 - **寫檔失敗吞掉**：日誌是診斷手段而非業務目的，因磁碟滿或權限問題中斷整條管線是本末倒置。
-- **同時輸出 stdout**：手動執行時可即時觀察進度，排程執行時無人接收、無副作用。
+- **同時輸出 stdout**：手動執行時可即時觀察進度，排程執行時無人接收、無副作用。兩個函數之 `echo` 皆只有 `false` 關閉，未給與其他值（含 `null`、`0`、空字串）皆為預設之 `true`。
+- **根目錄**：`root`、`dir` 為空字串、純空白、含純空白之段或含 NUL 者，於建立時拋既有訊息（「需要 root」「需要 { dir, clock }」），不建資料夾。
 - **兩套方法名**：`log`／`logWarn`／`logError` 與 `info`／`warn`／`error`（同一函數）；`withTag(tag)` 回帶前綴之子記錄器（六個方法），前綴一致才能事後以 grep 逐步驟抽取。
 
 ## Breaking changes
+Zero and blank keys, blank paths, and options that were read as falsy. Applies to the release after 1.0.94. `normalizeItem`, `normalizeItems` and `normalizeUrl` give the same results as before.
+
+| Item | Before | Now | What to do |
+|---|---|---|---|
+| Raw item with `key: 0` or `0n` (not passed through `normalizeItem`) given to `has`, `peek`, `admit`, `mark`, `idOf` of the seen store, or to `of` of an identity | The key was skipped and `canonicalUrl` or `url` was used, or there was no key at all | The key is `'0'`, the same key that `normalizeItem` and `runListFetch` store. Raw items with `key: 0` and different URLs are therefore one and the same item | Nothing if the items were stored through `runListFetch` or `normalizeItem`. Records that were stored by giving such raw items directly to `admit` or `mark` have a key made from the URL and will not be found by it; look them up by their URL |
+| Raw item whose `key` or `canonicalUrl` is only white space | No key: `invalid` in `admit` and `peek`, `false` from `has`, an error from `mark` | The field counts as not given and the next one is used, as in `normalizeItem` | Nothing |
+| `role` of `defineFetcher` given as `''`, `false`, `0` or `NaN` | Silently became `'list'` | `ContractError`; `undefined` and `null` still mean `'list'` | Give `'list'` or `'detail'`, or leave it out |
+| `echo` of `createRunLogger` given as `null`, `0`, `''` or `NaN` | Turned the output to stdout off | Only `false` turns it off, as in `createLogger` | Give `false` |
+| Lock file path, `root` and `dir` of the loggers that are only white space or contain a segment of only white space; `runId`, `day` and `name` of a log file that are only white space | Depending on the kind of white space: a file or folder with a blank name was created, or (loggers) no log was written and nothing was reported. A file name of ordinary spaces was already rejected | Always rejected, before anything is created: with the existing message for a missing path, or `invalid <name>: must be a non-blank string` for the parts of the file name | Give a real path |
+| `limitMin` of `deadlineMsOf` above 150119987579 (minutes) | `Infinity` or an inexact number | An error: `invalid limitMin: must be at most 150119987579 (minutes)` | Give the real limit; leave `deadlineMs` out for no limit |
+| `floorMs` of `deadlineMsOf` above 9007199254740991, or below 0.5 | The value itself, or `0`, which means no limit | The default 600000, or `1` | Nothing |
+| `capSeat` of `budgetOf(ctx)` when `ctx` has no deadline | A copy with a `budgetMs` getter that returned `Infinity` or the original value | The given object itself, without an added `budgetMs` | Do not change the returned object if the original must stay as it is |
+| `signal` of `createContext` | `expired()` read `opt.signal` at each call, so replacing it later changed `expired()` but not `ctx.signal` | Read once when the context is created | Give the signal when the context is created |
+| Lock file that was created but could not be written (a full disk, for example) | An empty lock file stayed, and the next attempts within 2 seconds got `ok: false` | The file is removed and the original error is thrown, as before | Nothing |
+| Object given to `onItem` of `runDetailFetch` when checking the result threw | Had no `fetcherId` | `fetcherId: ''`, the same content as in `results` | Nothing |
+
 `patch` of a collection. Applies with `w-orm-lmdb` 1.0.125 or later.
 
 | Item | Before | Now | What to do |

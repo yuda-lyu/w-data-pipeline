@@ -28,11 +28,11 @@ import execCliFailDetail from 'wsemi/src/execCliFailDetail.mjs'
 import { muteReject } from '../util/muteReject.mjs'
 
 /**
- * 日誌檔名之各段須為單一檔名片段(不含路徑分隔與 Windows 不收之字元)，否則於建資料夾前拋出。
+ * 日誌檔名之各段須為單一檔名片段(不含路徑分隔與 Windows 不收之字元，亦非純空白)，否則於建資料夾前拋出。
  * 含 '../' 者會寫出日期夾之外；含 ':' 者於 Windows 寫進替代資料流，檔案看來是 0 位元組，日誌等於遺失
  */
 function assertSegment(v, name) {
-    const msg = chkPath(v, name, { segment: true })
+    const msg = chkPath(v, name, { segment: true, nonBlank: true })
     if (msg !== '') throw new Error(msg)
 }
 
@@ -42,11 +42,11 @@ function assertSegment(v, name) {
  * 排程執行則無人接收、無副作用；寫檔失敗吞掉不中斷主流程。
  *
  * @param {Object} opt 輸入設定物件(須為一般物件;陣列、類別實例、Map 等視為未給)
- * @param {String} opt.root 輸入日誌根目錄字串，必填
+ * @param {String} opt.root 輸入日誌根目錄字串，必填；純空白或含純空白之段者視為無效
  * @param {Function} opt.getISO 輸入時區錨定之時間戳函數，必填(如 wsemi genClockTZ 產物之 iso8／getISO)
- * @param {Boolean} [opt.echo=true] 輸入是否同時輸出 stdout
+ * @param {Boolean} [opt.echo=true] 輸入是否同時輸出 stdout；只有 false 關閉，未給與其他值皆為 true
  * @returns {Object} 回傳 { open(runId,day?,name?), file, log／logWarn／logError, info／warn／error, withTag(tag) }
- * @throws {Error} 缺 root 或 getISO 非函數時拋出
+ * @throws {Error} 缺 root、root 非有效路徑字串，或 getISO 非函數時拋出
  * @example
  * need test in nodejs.
  *
@@ -61,9 +61,10 @@ export function createRunLogger(opt = {}) {
         opt = {} // opt 須為一般物件(規格 V4):陣列、類別實例、Map 等視為未給
     }
 
-    const { root, getISO, echo = true } = opt
-    // 路徑之判定取 wsemi chkPath(非空字串且不含 NUL);訊息為既定字面值，不改
-    if (chkPath(root, 'opt.root') !== '') throw new Error('createRunLogger 需要 root')
+    const { root, getISO, echo } = opt
+    const useEcho = echo !== false // 只有 false 關閉;未給與其他值皆為預設 true(規格 K3)
+    // 路徑之判定取 wsemi chkPath(非空字串、不含 NUL、非純空白且無純空白之段);訊息為既定字面值，不改
+    if (chkPath(root, 'opt.root', { nonBlank: true }) !== '') throw new Error('createRunLogger 需要 root')
     if (!isfun(getISO)) throw new Error('createRunLogger 需要 getISO（時區錨定之時間戳函數）')
     let file = null
 
@@ -82,7 +83,7 @@ export function createRunLogger(opt = {}) {
             }
             catch { /* 日誌寫入失敗不影響主流程 */ }
         }
-        if (echo) console.log(line)
+        if (useEcho) console.log(line)
         return line
     }
     /** 寫入一行 INFO 層級日誌 */
@@ -144,9 +145,9 @@ export function createRunLogger(opt = {}) {
  *
  * @param {String} name 輸入日誌名字串(檔名尾段)，必填；須為單一檔名片段(不含路徑分隔、冒號等，如 'run'、'每日彙整')
  * @param {Object} opt 輸入設定物件(須為一般物件;陣列、類別實例、Map 等視為未給)
- * @param {String} opt.dir 輸入日誌根目錄字串，必填
+ * @param {String} opt.dir 輸入日誌根目錄字串，必填；純空白或含純空白之段者視為無效
  * @param {Object} opt.clock 輸入時鐘物件，必填；鴨子型別，只呼叫其 stamp8() 與 iso8(如 wsemi genClockTZ 之產物)
- * @param {Boolean} [opt.echo=true] 輸入是否同時輸出 stdout
+ * @param {Boolean} [opt.echo=true] 輸入是否同時輸出 stdout；只有 false 關閉，未給與其他值皆為 true
  * @returns {Object} 回傳 createRunLogger 之全部方法,另含 now(本次 stamp)、cliFail(r)、elapsed()
  * @throws {Error} name 非有效字串或非單一檔名片段時拋出(後者訊息為 invalid name: must be …)；opt 缺 dir 或 clock、dir 非有效路徑字串時拋出；clock 缺 stamp8() 函數、
  *   或 stamp8() 回傳非字串時拋出(訊息 invalid opt.clock…: must be …，不含傳入值，不再是內部 TypeError)
@@ -170,7 +171,7 @@ export function createLogger(name, opt = {}) {
     }
 
     const { dir, clock, echo } = opt
-    if (chkPath(dir, 'opt.dir') !== '' || !clock) throw new Error('createLogger 需要 { dir, clock }')
+    if (chkPath(dir, 'opt.dir', { nonBlank: true }) !== '' || !clock) throw new Error('createLogger 需要 { dir, clock }')
     // clock 為鴨子型別:缺 stamp8 或回傳非字串時以固定詞彙之訊息拒收，不讓內部 TypeError 外流(iso8 缺漏由 createRunLogger 之 getISO 檢查拒收)
     if (!isfun(clock.stamp8)) throw new Error('invalid opt.clock.stamp8: must be a function')
     const now = clock.stamp8()
@@ -178,7 +179,7 @@ export function createLogger(name, opt = {}) {
         muteReject(now) // 誤寫成非同步者回傳 Promise
         throw new Error('invalid opt.clock.stamp8(): must return a non-empty string')
     }
-    const base = createRunLogger({ root: dir, getISO: clock.iso8, ...(echo === false ? { echo: false } : {}) })
+    const base = createRunLogger({ root: dir, getISO: clock.iso8, echo })
     base.open(now, now.slice(0, 8), name)
     const startedAt = Date.now()
     return {

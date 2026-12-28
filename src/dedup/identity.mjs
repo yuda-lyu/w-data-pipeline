@@ -14,8 +14,11 @@ import { ContractError } from '../core/errors.mjs'
  */
 const looksLikeUrl = (s) => /^https?:\/\//i.test(s.trim())
 
-/** 自然鍵欄位轉字串：空值（含 0、false）與物件等無法當鍵者得空字串，由下一順位之欄位接手 */
-const fieldText = (v) => (v ? keyText(v) : '')
+/** 自然鍵欄位轉字串：空值、純空白與物件等無法當鍵者得空字串，由下一順位之欄位接手；0 得 '0'（與契約層同一判定，見 itemContract.mjs） */
+const fieldText = (v) => {
+    const s = keyText(v)
+    return s.trim() === '' ? '' : s
+}
 
 /**
  * 使用端函數（identityOf、keyOf）之回傳轉成鍵之文字；undefined、null、false、空字串視為沒有鍵，得空字串
@@ -39,7 +42,8 @@ function returnedKey(v, name) {
  *
  * 【為何用 || 而非 ??】契約層把缺漏欄位一律填成空字串（讓下游可安全 .slice），
  *   而 `??` 只在 null／undefined 才落到下一個——`''` 會被當成有效值直接回傳，
- *   於是自然鍵永遠是空的、所有項目都算不出主鍵。這裡要的是「跳過空值」，故用 ||。
+ *   於是自然鍵永遠是空的、所有項目都算不出主鍵。這裡要的是「跳過空值」，故用 ||；
+ *   比的是轉成文字之後，key 為 0、0n 者是 '0'，不會被跳過。
  *
  * 【為何 url 這一支要自己現算 canonical】否則身分就依賴「契約層一定先跑過」。
  *   但 seen.has('https://…') 這種鬆散查詢根本沒經過契約層，
@@ -54,7 +58,8 @@ function makeDefaultIdentityOf(keyOpt = {}) {
     const canonicalize = (url) => normalizeUrl(unwrapRedirectUrl(url, keyOpt.unwrapRules), keyOpt.normalizeUrlOpt)
     return (item) => {
         if (!item || typeof item !== 'object') return ''
-        const own = fieldText(item.key) || fieldText(item.canonicalUrl)
+        // key 為 0 是有效之鍵（契約層以 '0' 入庫）；canonicalUrl 為 0 不是網址，視為沒有
+        const own = fieldText(item.key) || fieldText(item.canonicalUrl || '')
         if (own) return own
         const url = Array.isArray(item.url) ? keyText(item.url) : item.url
         return url && !isobj(url) ? canonicalize(url) : ''
@@ -94,9 +99,12 @@ export const defaultIdentityOf = makeDefaultIdentityOf()
  * @throws {ContractError} keyOf 未給或非已知策略、identityOf 非函數時拋出
  */
 export function createIdentity(spec = {}) {
-    const keyFn = resolveKeyOf(spec.keyOf)
+    // 各鍵只在建立時讀一次：其後改動傳入之 spec，不可使 describe 所載與實際使用者不同
+    const keyOf = spec.keyOf
+    const customOf = spec.identityOf
+    const keyFn = resolveKeyOf(keyOf)
     const keyOpt = spec.keyOpt || {}
-    const identityOf = spec.identityOf || makeDefaultIdentityOf(keyOpt)
+    const identityOf = customOf || makeDefaultIdentityOf(keyOpt)
     if (typeof identityOf !== 'function') throw new ContractError('createIdentity 的 identityOf 必須是函數')
 
     /**
@@ -123,8 +131,8 @@ export function createIdentity(spec = {}) {
         naturalKeyOf,
         of,
         /** 可讀摘要，供啟動日誌記錄「這次用什麼身分定義」——事後查去重異常時的第一手證據 */
-        describe: () => `keyOf=${typeof spec.keyOf === 'function' ? '(自訂函數)' : spec.keyOf}` +
-      `／identityOf=${spec.identityOf ? '(自訂函數)' : 'key→canonicalUrl→url'}`,
+        describe: () => `keyOf=${typeof keyOf === 'function' ? '(自訂函數)' : keyOf}` +
+      `／identityOf=${customOf ? '(自訂函數)' : 'key→canonicalUrl→url'}`,
     }
 }
 

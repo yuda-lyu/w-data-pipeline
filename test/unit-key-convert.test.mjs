@@ -11,7 +11,7 @@ import { keyText } from '../src/dedup/keyText.mjs'
 import WDataPipeline from '../src/WDataPipeline.mjs'
 import { runInline } from './tools/testKit.mjs'
 
-const { createIdentity, normalizeItem, normalizeItems, normalizeContent, normalizeUrl, isHttpUrl, keyStrategies, resolveKeyOf, ContractError } = WDataPipeline
+const { createIdentity, createSeenStore, normalizeItem, normalizeItems, normalizeContent, normalizeUrl, isHttpUrl, keyStrategies, resolveKeyOf, ContractError } = WDataPipeline
 
 const sha1 = (s) => createHash('sha1').update(s).digest('hex')
 const strategies = keyStrategies ?? Object.fromEntries(['raw', 'asis', 'normalized', 'unwrapped'].map((k) => [k, resolveKeyOf(k)]))
@@ -239,10 +239,68 @@ describe('unit-key-convert', function() {
             assert.equal(id.of({ url: new URL('http://a.com/u#h') }), 'http://a.com/u')
         })
 
-        it('[identity:空值次序] key 為 0、false、空字串者落到下一順位;純空白之 key 為無鍵(對照)', () => {
+        it('[identity:空值次序] key 為 false、空字串、純空白、null、undefined 者落到下一順位;canonicalUrl 為純空白、0 者改用 url;皆無者為空', () => {
             const id = createIdentity({ keyOf: 'asis' })
-            for (const key of [0, false, '', null, undefined]) assert.equal(id.of({ key, canonicalUrl: 'c' }), 'c')
-            assert.equal(id.of({ key: '  ', canonicalUrl: 'c' }), '')
+            for (const key of [false, '', '  ', '\t\n', '　', ['  '], null, undefined]) {
+                assert.equal(id.of({ key, canonicalUrl: 'c' }), 'c', JSON.stringify(key))
+                assert.equal(id.of({ key }), '')
+            }
+            for (const canonicalUrl of ['', '  ', ['  '], 0, 0n]) assert.equal(id.of({ canonicalUrl, url: 'http://a.com/u' }), 'http://a.com/u', String(canonicalUrl))
+        })
+
+        it('[identity:兩路徑同鍵] 未經契約層之原始項目,與 normalizeItem 入庫時所寫之主鍵相同:key 為 0、-0、0n 者為 "0",純空白者改用 url', () => {
+            const U = 'http://a.com/u'
+            for (const [key, want] of [[0, '0'], [-0, '0'], [0n, '0'], ['0', '0'], [[0], '0'], ['  ', U], ['　', U], [['  '], U], [false, U], [NaN, U], [' g1 ', 'g1']]) {
+                for (const keyOf of ['asis', 'raw', 'normalized', 'unwrapped']) {
+                    const identity = createIdentity({ keyOf })
+                    const raw = { key, url: U }
+                    const { item } = normalizeItem(raw, { identity })
+                    assert.equal(identity.naturalKeyOf(raw), want, `${String(key)}／${keyOf}`)
+                    assert.equal(identity.of(raw), item.id, `${String(key)}／${keyOf}`)
+                    assert.equal(identity.of(item), item.id, '對入庫後之項目再算一次亦同')
+                }
+            }
+        })
+
+        it('[identity:查得到自己] key 為 0 或純空白之項目入庫後,以原始項目查詢為已見過;直接占位與經契約層者為同一筆', async () => {
+            const rows = new Map()
+            const collection = {
+                get: async (id) => rows.get(id) ?? null,
+                insertNew: async (recs) => {
+                    const added = recs.filter((x) => !rows.has(x.id))
+                    for (const x of added) rows.set(x.id, x)
+                    return { added, addCount: added.length, dupCount: recs.length - added.length }
+                },
+            }
+            const seen = await createSeenStore({ collection, keyOf: 'raw' })
+            const raws = [{ key: 0, url: 'http://a.com/1' }, { key: '  ', url: 'http://a.com/2' }]
+            const { items } = normalizeItems(raws, { identity: seen.identity })
+            assert.equal((await seen.admit(items)).fresh.length, 2)
+            for (const raw of raws) assert.equal(await seen.has(raw), true, JSON.stringify(raw))
+            const again = await seen.admit(raws)
+            assert.deepEqual([again.fresh.length, again.dup, again.invalid.length], [0, 2, 0])
+        })
+
+        it('[identity:keyOpt] 未給 identityOf 時,keyOpt 亦用於由 url 導出之自然鍵:dropParams 與 unwrapRules 皆生效', () => {
+            const url = 'http://a.com/u?id=1&utm_source=x'
+            assert.equal(createIdentity({ keyOf: 'asis' }).of({ url }), 'http://a.com/u?id=1')
+            assert.equal(createIdentity({ keyOf: 'asis', keyOpt: { normalizeUrlOpt: { dropParams: [] } } }).of({ url }), url)
+            const unwrapRules = [{ host: 'r.com', path: '/go', param: 'to' }]
+            const wrapped = `http://r.com/go?to=${encodeURIComponent('http://a.com/t')}`
+            assert.equal(createIdentity({ keyOf: 'asis' }).of({ url: wrapped }), wrapped)
+            assert.equal(createIdentity({ keyOf: 'asis', keyOpt: { unwrapRules } }).of({ url: wrapped }), 'http://a.com/t')
+        })
+
+        it('[identity:describe] 摘要於建立時定下:其後改動傳入之 spec 不影響 describe 與主鍵', () => {
+            const spec = { keyOf: 'asis' }
+            const id = createIdentity(spec)
+            const want = 'keyOf=asis／identityOf=key→canonicalUrl→url'
+            assert.equal(id.describe(), want)
+            spec.keyOf = 'raw'
+            spec.identityOf = () => 'x'
+            assert.equal(id.describe(), want)
+            assert.equal(id.of({ key: 'g1' }), 'g1')
+            assert.equal(createIdentity({ keyOf: (k) => k, identityOf: (x) => x.k }).describe(), 'keyOf=(自訂函數)／identityOf=(自訂函數)')
         })
 
         it('[identity:自訂 identityOf] 回傳不是鍵者(物件、true、多元素陣列、Promise、NaN、Infinity)→ 拋 ContractError,不列入 invalid', () => {
@@ -382,6 +440,32 @@ describe('unit-key-convert', function() {
         it('[drop:陣列] 任一命中即剝除;空陣列一律不剝除', () => {
             assert.equal(normalizeUrl(U, { dropParams: [/^utm_/, /^k$/] }), 'http://a.com/x?refid=4&k2=6')
             assert.equal(normalizeUrl(U, { dropParams: [] }), U)
+        })
+    })
+
+    describe('normalizeUrl:結尾之斜線', function() {
+
+        //期望值即既有資料庫之主鍵所依之文字,不可更改;規則見 normalizeUrl 之 JSDoc:整串以 / 結尾且路徑不是 / 者去掉一個
+        const CASES = [
+            ['http://a.com', 'http://a.com/'],
+            ['http://a.com/x/', 'http://a.com/x'],
+            ['http://a.com/x//', 'http://a.com/x/'],
+            ['http://a.com/x/?id=1', 'http://a.com/x/?id=1'], //有查詢字串者,路徑之尾斜線保留
+            ['http://a.com/x/?utm_source=1', 'http://a.com/x'], //追蹤參數剝除後已無查詢字串
+            ['http://a.com/s?next=/foo/', 'http://a.com/s?next=/foo'], //去掉的是參數值結尾之 /
+            ['http://a.com/?next=/foo/', 'http://a.com/?next=/foo/'], //路徑為 / 者不去
+            ['http://a.com/x/#h/', 'http://a.com/x'],
+        ]
+
+        it('[slash:輸出] 看整串網址之結尾,不看路徑之結尾(對照)', () => {
+            for (const [url, want] of CASES) assert.equal(normalizeUrl(url), want, url)
+        })
+
+        it('[slash:抓取用原網址] 契約層之 url 保留原樣,只有 canonicalUrl 為正規化之結果(對照)', () => {
+            for (const [url, want] of CASES) {
+                const { item } = normalizeItem({ url })
+                assert.deepEqual([item.url, item.canonicalUrl], [url, want])
+            }
         })
     })
 

@@ -70,7 +70,7 @@ export function budgetOf(ctx) {
      * @returns {Object} 回傳席位之淺拷貝(budgetMs 為 getter);無截止或 seat 非物件時回傳原物件
      */
     const capSeat = (seat) => {
-        if (!seat || typeof seat !== 'object' || !hasRemaining) return seat
+        if (!seat || typeof seat !== 'object' || !Number.isFinite(remainingMs())) return seat
         const want = readNum(seat.budgetMs, 'posMs', 0)
         const base = want > 0 ? want : null
         const out = { ...seat }

@@ -1,14 +1,14 @@
 {
   "name": "w-data-pipeline",
-  "version": "1.0.94",
+  "version": "1.0.95",
   "description": "資料抓取、去重與分階段處理之管線框架",
   "main": "dist/w-data-pipeline.umd.js",
   "dependencies": {
-    "w-orm-lmdb": "^1.0.128",
+    "w-orm-lmdb": "^1.0.129",
     "wsemi": "^1.9.129"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.45"
+    "w-package-tools": "^1.1.46"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",

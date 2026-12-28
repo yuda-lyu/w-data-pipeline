@@ -12,13 +12,13 @@
 | 訊息字面 | 「另一個執行中（pid X，已執行 Ns，陳舊期限 N 分（持鎖者宣告））」(含「，鎖時刻在未來（時鐘回撥）」尾綴)、「另一個執行中（鎖檔建立中）」、「本行程已持有此鎖（&lt;file&gt;）：同一行程內不可重複取得」、「另一個執行中（鎖檔於清除後即被他實例取得）」、「另一個執行中（無法讀取鎖檔，系統錯誤碼 X）」「另一個執行中（無法建立鎖檔，系統錯誤碼 X）」「另一個執行中（無法刪除殘留之鎖檔，系統錯誤碼 X）」與釋放之「鎖檔未能刪除（系統錯誤碼 X，&lt;file&gt;）」(後四者 2026-12-24 增) | 同上 `busyMessage`／`acquireLock`／`releaserOf` |
 | 狀態名與回傳形狀 | `none／corrupt／dead／stale／held／self`;`{ state, pid, at, ageMs, staleMs, staleMsFrom, alive, clockSkew, self }`,讀不到鎖檔時另帶 `readError`(R6);取鎖 `{ ok, message, release }`,因系統錯誤而判為占用者另帶 `code`;`release()` 回 `{ ok, message }` 而不拋錯(R6) | 同上 |
 | 釋放時點 | `runPipeline` 返回之前釋放並等完成;有逾時而未落定之階段者保留至其落定(R13) | `src/core/definePipeline.mjs` |
-| 截止常數 | `DEADLINE_MARGIN_MS` 360000、`DEADLINE_FLOOR_MS` 600000;一律取整 | `src/budget/deadline.mjs` |
-| 預算介面 | `budgetOf` 回 `{ expired, remainingMs, shouldStop, capMs, capSeat }`;`capSeat` 之 `budgetMs` 為可列舉 getter(2026-12-22 起 `capMs` 之請求、`capSeat` 之 `budgetMs`、`reserveOf.canStart` 之門檻經 `readNum`,數字字串亦收,見 R9;「非正數與無效值視為無要求」、無截止時 `capMs` 原樣回傳 `ms` 之語意不變) | `src/budget/budget.mjs` |
-| 日誌格式 | 行 `[ISO] LEVEL msg`,LEVEL 字面 `INFO `／`WARN `／`ERROR`(五字元對齊,解析端據此);檔名 `{root}/{day}/{runId}[-{name}].log`;每次執行一檔;open 與建立分離(open 前只輸出 stdout);寫檔失敗吞掉;`log／logWarn／logError` 與 `info／warn／error` 兩套名 | `src/log/runLogger.mjs` |
+| 截止常數 | `DEADLINE_MARGIN_MS` 360000、`DEADLINE_FLOOR_MS` 600000;一律取整;回傳恆為 1 以上之安全整數,`limitMin` 逾 150119987579 即拋(2026-12-28;R9) | `src/budget/deadline.mjs` |
+| 預算介面 | `budgetOf` 回 `{ expired, remainingMs, shouldStop, capMs, capSeat }`;`capSeat` 之 `budgetMs` 為可列舉 getter(2026-12-22 起 `capMs` 之請求、`capSeat` 之 `budgetMs`、`reserveOf.canStart` 之門檻經 `readNum`,數字字串亦收,見 R9;「非正數與無效值視為無要求」、無截止時 `capMs` 原樣回傳 `ms` 之語意不變);無截止之判斷,`capMs`、`capSeat` 皆看 `remainingMs()` 是否有限,`capSeat` 無截止時回傳原物件(2026-12-28;原只看 `ctx` 有無 `remainingMs` 函數,而 `createContext` 之脈絡恆有該函數、無截止時回 `Infinity`) | `src/budget/budget.mjs` |
+| 日誌格式 | 行 `[ISO] LEVEL msg`,LEVEL 字面 `INFO `／`WARN `／`ERROR`(五字元對齊,解析端據此);檔名 `{root}/{day}/{runId}[-{name}].log`;每次執行一檔;open 與建立分離(open 前只輸出 stdout);寫檔失敗吞掉;`log／logWarn／logError` 與 `info／warn／error` 兩套名;`echo` 只有 `false` 關閉(2026-12-28;R19) | `src/log/runLogger.mjs` |
 
 **why**:執行殼混有排程外殼與管線秩序件兩種用途,秩序件依本質歸入本套件;主控裁定行為與契約隨件移動、不改語意(原則:執行秩序只有一份實作)。
 
-**與執行殼原始碼之刻意差異(僅此;2026-12-22 對①③⑤之變更確有語意差異,已於各項與〈破壞性變更紀錄〉載明,其餘皆不改語意)**:①`callerStaleOf` 取 `opt.staleMs` 不再依賴 `lodash-es/get.js`(呼叫端已確認 opt 為物件,等價;不隱性依賴 wsemi 之轉依賴);2026-12-22 起其判讀改經 `defNum(opt.staleMs, 'staleMs', …)`(R9:正整數毫秒,數字字串亦收,未給取預設 3600000,給了而無效即拋;原為 `ispint ? cint : 3600000`,見〈破壞性變更紀錄〉);②`createLogger.cliFail` 之失敗摘要改用 wsemi `execCliFailDetail`(主控裁定;與原 `cliFailDetail` 同契約,細節差異見下);③行程存活判定改用 wsemi `isPidAlive`(2026-12-22,取代本檔自寫之 `pidAlive`;**此項與⑤為本段「皆不改語意」之例外**:原自寫版只有 `EPERM` 判活、其餘錯誤〔含 `EACCES`〕判死,`isPidAlive` 改為只有 `ESRCH` 判死、其餘錯誤皆判活,即「無法判定」由判死〔可能接管仍在執行之持鎖者〕改判活〔保守,不搶鎖〕;無效 pid 仍判死;`ESRCH`、`EPERM` 兩常見情形結果不變,見〈破壞性變更紀錄〉),`inspectLock`／`acquireLock` 對 `file` 以 wsemi `chkPath` 判定(NUL、空白、非字串即拋),拋出之訊息字面不變(`inspectLock 需要 file（鎖檔路徑字串）`、`acquireLock 需要 file（鎖檔路徑字串）`);④檔頭與 JSDoc 僅改檔名、時鐘說明(`util/clock` → 鴨子型別/wsemi `genClockTZ`)並補 `definePipeline` 用法範例;⑤`opt` 形態檢查由 `isobj` 改 wsemi `isPlainObj`(2026-12-22,規格 V4;`inspectLock`／`acquireLock`／`createRunLogger`／`createLogger` 四處,審計 PL20):陣列、類別實例、`Map` 等原會被讀取其屬性,現於 `createRunLogger`／`createLogger` 視為未給(`{}`),於 `inspectLock`／`acquireLock` 即拋 `invalid opt: must be a readable object`;一般物件與無原型物件(`Object.create(null)`)照讀;R5 訊息字面不變(類別實例形態之 `root`／`dir` 因此視為缺而拋既定訊息),讀鎖檔內容之 `isobj(tok)`(`executionLock.mjs:217`)為判讀檔案資料而非 `opt`,不改。**`execCliFailDetail` 與原 `cliFailDetail` 之細節差異(屬 wsemi 契約;實測 14 類輸入 10 同 4 異,腳本存主控任務夾證據 `pl39-evidence/diff-clifail.mjs`)**:僅在畸形輸入相異——`attempts` 為小數(`1.5`)或負數(`-1`)時原會顯示「，共試 1.5 次」、wsemi 不顯示;`stderr` 非字串(數字、Buffer)時原以 `String(x)` 轉字串顯示、wsemi 視為無.整數(含數字字串 `'3'`)、`0`、`null`／`undefined`／`{}`、多行與超長 stderr 皆相同;`execCli` 實際產出(整數 attempts、字串 stderr)不受影響.
+**與執行殼原始碼之刻意差異(僅此;2026-12-22 對①③⑤之變更確有語意差異,已於各項與〈破壞性變更紀錄〉載明,其餘皆不改語意)**:①`callerStaleOf` 取 `opt.staleMs` 不再依賴 `lodash-es/get.js`(呼叫端已確認 opt 為物件,等價;不隱性依賴 wsemi 之轉依賴);2026-12-22 起其判讀改經 `defNum(opt.staleMs, 'staleMs', …)`(R9:正整數毫秒,數字字串亦收,未給取預設 3600000,給了而無效即拋;原為 `ispint ? cint : 3600000`,見〈破壞性變更紀錄〉);②`createLogger.cliFail` 之失敗摘要改用 wsemi `execCliFailDetail`(主控裁定;與原 `cliFailDetail` 同契約,細節差異見下);③行程存活判定改用 wsemi `isPidAlive`(2026-12-22,取代本檔自寫之 `pidAlive`;**此項與⑤為本段「皆不改語意」之例外**:原自寫版只有 `EPERM` 判活、其餘錯誤〔含 `EACCES`〕判死,`isPidAlive` 改為只有 `ESRCH` 判死、其餘錯誤皆判活,即「無法判定」由判死〔可能接管仍在執行之持鎖者〕改判活〔保守,不搶鎖〕;無效 pid 仍判死;`ESRCH`、`EPERM` 兩常見情形結果不變,見〈破壞性變更紀錄〉),`inspectLock`／`acquireLock` 對 `file` 以 wsemi `chkPath` 判定(NUL、空字串、非字串即拋;2026-12-28 起帶 `nonBlank: true`,純空白與含純空白之段者亦拋,見 R11),拋出之訊息字面不變(`inspectLock 需要 file（鎖檔路徑字串）`、`acquireLock 需要 file（鎖檔路徑字串）`);④檔頭與 JSDoc 僅改檔名、時鐘說明(`util/clock` → 鴨子型別/wsemi `genClockTZ`)並補 `definePipeline` 用法範例;⑤`opt` 形態檢查由 `isobj` 改 wsemi `isPlainObj`(2026-12-22,規格 V4;`inspectLock`／`acquireLock`／`createRunLogger`／`createLogger` 四處,審計 PL20):陣列、類別實例、`Map` 等原會被讀取其屬性,現於 `createRunLogger`／`createLogger` 視為未給(`{}`),於 `inspectLock`／`acquireLock` 即拋 `invalid opt: must be a readable object`;一般物件與無原型物件(`Object.create(null)`)照讀;R5 訊息字面不變(類別實例形態之 `root`／`dir` 因此視為缺而拋既定訊息),讀鎖檔內容之 `isobj(tok)`(`executionLock.mjs:217`)為判讀檔案資料而非 `opt`,不改。**`execCliFailDetail` 與原 `cliFailDetail` 之細節差異(屬 wsemi 契約;實測 14 類輸入 10 同 4 異,腳本存主控任務夾證據 `pl39-evidence/diff-clifail.mjs`)**:僅在畸形輸入相異——`attempts` 為小數(`1.5`)或負數(`-1`)時原會顯示「，共試 1.5 次」、wsemi 不顯示;`stderr` 非字串(數字、Buffer)時原以 `String(x)` 轉字串顯示、wsemi 視為無.整數(含數字字串 `'3'`)、`0`、`null`／`undefined`／`{}`、多行與超長 stderr 皆相同;`execCli` 實際產出(整數 attempts、字串 stderr)不受影響.
 
 **盤點指令**:`Grep "lodash|from '\.\./util|w-dispatch-ai" src/lock src/budget src/log`(僅 `budget.mjs` 檔頭註解提及 w-dispatch-ai,不得有 import;`from '../util` 之命中只能是 `../util/numSetting.mjs` 恰 3 處〔`budget.mjs`、`deadline.mjs`、`executionLock.mjs`〕與 `../util/muteReject.mjs` 恰 2 處〔`budget.mjs`、`runLogger.mjs`;本身零 import,用途見 R16〕;`numSetting.mjs` 只 import `wsemi/src/iseint.mjs`、`wsemi/src/isenum.mjs` 與 `../core/errors.mjs`〔錯誤類別檔,只 import wsemi `getErrorMessage`、`isobj`〕,故三組件對外之相依邊界不增);`Grep "^import" src/lock src/budget src/log`(25 處;只允許 `fs`、`path`、`wsemi/src/*`〔`executionLock.mjs` 之同步等待取 wsemi `delay` 之 `useSync`,不自寫〕,另加上述 5 處 `../util`;2026-12-22 前為「不得有 `../util`」)。
 
@@ -45,13 +45,22 @@
 
 **系統錯誤須看得見(2026-12-24)**:取鎖失敗帶 `code` 者,管道以 `error`(非 `warn`)記「略過本輪」,並填 `report.lockCode`(其他情形為空字串);每輪皆然者不會自行恢復。
 
-盤點:`Grep "ENOENT" src/lock`(程式碼 5 處、JSDoc 1 處,全在 `executionLock.mjs`):`isAbsent`(155;確定不存在與無法判定之分界)、`inspectLock` 之重試條件(198;不存在者不必重試)與其 `catch`(201;回 `none`,其下一句即回 `held`)、`releaserOf`(274;不存在視為已釋放)、接管前之刪檔(380;已被他人移除即續行)。`Grep "retrySync\(" src/lock`(5 處:定義 1、呼叫 4,依序為讀取、釋放、建立、清除殘留)。新增命中須說明不存在與讀不到各如何處置。
+**建立後寫不進內容者,清除本次所建之鎖檔再拋原錯誤(2026-12-28)**:`'wx'` 建立成功後之寫入與關檔集中於 `writeToken`。寫入失敗(磁碟已滿、I/O 錯誤)時檔案為空,留著會使下一次取鎖於空檔寬限內得到「鎖檔建立中」,看不出是自己留下的。
+- **只刪自己所建者**:空檔沒有 nonce 可核對,故於關檔之前比對 fd 與路徑上之檔之 `dev`、`ino`(以 bigint 讀取;檔案開著時識別不會被新檔重用),相同才刪;路徑上已是他人之鎖檔、或檔案系統不給識別(`ino` 為 0)者不動,由空檔寬限接手。每次重試都重新核對,核對與刪除在同一個 `retrySync` 之內。
+- **清除失敗不蓋過原錯誤**:清除、關檔之錯誤吞掉,拋出者恆為寫入之原錯誤。
+- **關檔失敗**:內容可能已寫入,改依 nonce 核對(同 `releaserOf`)後刪除,再拋關檔之錯誤。
+- 兩種情形皆不登記於 `HELD`,同一行程可立即再取。
+- 不處理寫入位元組數不足:內容約 100 位元組,一次寫入不會只寫一半;真發生者檔案為壞檔,逾寬限即可接管。
+
+盤點:`Grep "openSync|writeSync|closeSync|unlinkSync" src/lock`(程式碼 7 處:建立 1、寫入 1、關檔 2、刪除 3〔`releaserOf`、`dropCreated`、清除殘留〕;刪除之前皆須有同一重試單位內之核對)。
+
+盤點:`Grep "ENOENT" src/lock`(程式碼 5 處、JSDoc 1 處,全在 `executionLock.mjs`):`isAbsent`(155;確定不存在與無法判定之分界)、`inspectLock` 之重試條件(198;不存在者不必重試)與其 `catch`(201;回 `none`,其下一句即回 `held`)、`releaserOf`(274;不存在視為已釋放)、接管前之刪檔(427;已被他人移除即續行)。`Grep "retrySync\(" src/lock`(6 處:定義 1、呼叫 5,依序為讀取、釋放、清除本次所建、建立、清除殘留)。新增命中須說明不存在與讀不到各如何處置。
 
 **主入口形狀**:`WDataPipeline.mjs` 維持**只有預設匯出物件**(新增之 11 個名稱為該物件之屬性),**不加** ESM 具名 `export { … }`——實驗證實(腳本存主控任務夾證據 `pl39-evidence/build2.mjs`)主入口同時有 default 與具名匯出時,rollup UMD 之 `require('w-data-pipeline')` 變成 `{ default, acquireLock, … }`,`require(...).definePipeline` 為 `undefined`,破壞既有消費方式。要具名匯入者走深層路徑(`w-data-pipeline/src/lock/executionLock.mjs` 等)。
 
 **盤點指令**:`Grep "new Map\(" src/lock`(恰 1 處);`Grep "^export" src/WDataPipeline.mjs`(恰 `export default`)。
 
-**測試**:`test/unit-default-impl.test.mjs`「單一實作」區塊(11 名稱同一引用;經主入口取得之鎖,深層路徑之 `inspectLock`／`acquireLock` 亦判 `self`／拒絕)；變異 M02、M26 轉紅。登記優先與 `none` 不刪檔:`test/unit-lock.test.mjs` 之 `[lock:…]`。系統錯誤:`test/unit-lock-unreadable.test.mjs`(讀取以真實存活子行程持鎖,對兩個讀取函數各注入 4 種錯誤碼;`[create:…]` 建檔、`[clear:…]` 清除殘留〔三種錯誤碼、等待期間易主、已被他人移除、只清除一次、釋放失敗後再取鎖〕、`[release:…]` 釋放、`[pipe:…]` 管道之日誌與 `lockCode`;持續失敗、短暫失敗後恢復兩種情形皆有,另含真占用檔案之案,該類案僅於 Windows 執行)。
+**測試**:`test/unit-default-impl.test.mjs`「單一實作」區塊(11 名稱同一引用;經主入口取得之鎖,深層路徑之 `inspectLock`／`acquireLock` 亦判 `self`／拒絕)；變異 M02、M26 轉紅。登記優先與 `none` 不刪檔:`test/unit-lock.test.mjs` 之 `[lock:…]`。系統錯誤:`test/unit-lock-unreadable.test.mjs`(讀取以真實存活子行程持鎖,對兩個讀取函數各注入 4 種錯誤碼;`[create:…]` 建檔、`[clear:…]` 清除殘留〔三種錯誤碼、等待期間易主、已被他人移除、只清除一次、釋放失敗後再取鎖〕、`[release:…]` 釋放、`[pipe:…]` 管道之日誌與 `lockCode`、`[write:…]` 與 `[close:…]` 建立後寫入或關檔失敗〔清除、接管後失敗、檔案已換、識別不明、清除失敗、描述子已失效〕;持續失敗、短暫失敗後恢復兩種情形皆有,另含真占用檔案之案,該類案僅於 Windows 執行)。
 
 ## R7 預設實作之相依邊界
 
@@ -89,7 +98,7 @@
 
 ## R18 日誌檔名之各段須為單一檔名片段(2026-12-24)
 
-**規則**:`log/runLogger.mjs` 之 `open(runId, day?, name?)` 與 `createLogger(name)` 所收之名稱,於建資料夾之前以 `assertSegment`(wsemi `chkPath(v, name, { segment: true })`)檢查,不合即拋 `invalid <名稱>: must be …`,不改變現行日誌檔;`day`、`name` 為 `undefined`、`null`、空字串者視為未給。why:`'../../x'` 會寫出日期夾之外;`'job:1'` 於 Windows 寫進替代資料流而檔案大小為 0。
+**規則**:`log/runLogger.mjs` 之 `open(runId, day?, name?)` 與 `createLogger(name)` 所收之名稱,於建資料夾之前以 `assertSegment`(wsemi `chkPath(v, name, { segment: true, nonBlank: true })`;純空白者 2026-12-28 起亦拒,R11)檢查,不合即拋 `invalid <名稱>: must be …`,不改變現行日誌檔;`day`、`name` 為 `undefined`、`null`、空字串者視為未給。why:`'../../x'` 會寫出日期夾之外;`'job:1'` 於 Windows 寫進替代資料流而檔案大小為 0。
 
 **盤點指令**:`Grep "path\.join\(" src/log`(2 處,其各引數除根目錄外皆已經 `assertSegment`)。
 
