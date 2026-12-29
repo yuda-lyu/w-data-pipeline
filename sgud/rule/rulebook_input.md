@@ -40,7 +40,7 @@
 | `core/defineStage.mjs:73` | `timeoutMs` | `timeoutMs`／定義期 | 同 `defineFetcher.timeoutMs` | 同 `defineFetcher.timeoutMs` |
 | `core/definePipeline.mjs:142` | `deadlineMs` | `deadlineMs`／定義期 | 有限且 > 0 否則靜默視為不限(負數、字串被吞) | 無效即拋;`0` ＝不限 |
 | `core/definePipeline.mjs:143` | `timeoutMs` | `timeoutMs`／定義期 | `isFinite ? v : 0` | 無效即拋 |
-| `core/context.mjs:33` | `deadlineMs` | `deadlineMs`／執行期 | 有限且 > 0 否則不設限 | `readNum`,無效視同未給(仍為不設限;是否改為警告待主控裁示) |
+| `core/context.mjs:33` | `deadlineMs` | `deadlineMs`／執行期 | 有限且 > 0 否則不設限 | `readNum`,無效視同未給(仍為不設限)。主控裁定 2026-12-29:維持,與本套件全部執行期選項一致;日後要改為警告者,全部執行期選項一併改 |
 | `fetch/runListFetch.mjs:100` | `concurrency` | `concurrency`／執行期 | `Math.max(1, Number(x) \|\| 1)`:`Infinity` 全開並行、`'0x10'`→16 | 無效 → 1 |
 | `fetch/runListFetch.mjs:101` | `timeoutMs` | `timeoutMs`／執行期 | 未檢查(`fetcher.timeoutMs \|\| opt.timeoutMs \|\| 0`) | 無效 → 0(不限) |
 | `fetch/runDetailFetch.mjs:70` | `concurrency` | 同 `runListFetch.mjs:100` | 同左 | 同左 |

@@ -1,4 +1,18 @@
+import { muteReject } from './muteReject.mjs'
+
 const NOOP = () => {}
+
+/** 包住呼叫端之記錄方法：其拋錯或回傳之 Promise 被拒，皆不影響正在進行之工作（記錄器自身失敗時已無處可記，故不另提示） */
+const quiet = (f) => (...args) => {
+    try {
+        const r = f(...args)
+        muteReject(r)
+        return r
+    }
+    catch {
+        return undefined
+    }
+}
 
 /**
  * 補齊缺漏的方法，回傳完整的 { info, warn, error, debug }。
@@ -10,6 +24,7 @@ const NOOP = () => {}
  *
  * 【為何要正規化而非直接呼叫】呼叫端可能只給 { info }，或什麼都不給（單元測試）。
  * 直接呼叫缺漏的方法會在錯誤處理路徑上再拋一次錯，把真正的失敗原因蓋掉。
+ * 有給而於執行時拋錯者（磁碟已滿、輸出管線已關閉等）亦同，故各方法之例外不外流，該次回傳 undefined（規則帳本 R22）。
  *
  * @param {object|null} log 呼叫端的 logger（可為部分實作或 null）
  * @returns {{info:Function, warn:Function, error:Function, debug:Function}} 補齊後的 logger
@@ -17,7 +32,7 @@ const NOOP = () => {}
 export function normalizeLogger(log) {
     const pick = (name, fallback) => {
         const f = log && typeof log[name] === 'function' ? log[name].bind(log) : null
-        return f || fallback
+        return f ? quiet(f) : fallback
     }
     const info = pick('info', NOOP)
     const warn = pick('warn', info) // 沒有 warn 就退回 info，不靜默丟棄警告

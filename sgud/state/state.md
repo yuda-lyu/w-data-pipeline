@@ -4,7 +4,10 @@
 
 最近驗證:2026-12-29,25 個測試檔以單一次全套執行(mocha 平行模式)999 passing、0 failing、0 pending;實裝 `wsemi` 1.9.129、`w-orm-lmdb` 1.0.130,Node 26.期望依 wsemi 1.9.127 起之行為,較舊之 wsemi 下為紅.
 
-**dp1836(2026-12-29;晚於 1.0.95;規則帳本 R1、R3、R6、R15、R16、R21,README〈Breaking changes〉逐條列改前、改後與使用端作法)**
+**晚於 1.0.96(2026-12-29;規則帳本 R22)**
+- 使用端之記錄器拋錯或其 Promise 被拒者不外流:管道、集合之 `close()`、`withCollections`、兩個抓取流程照常完成.
+
+**dp1836(2026-12-29;1.0.96;規則帳本 R1、R3、R6、R15、R16、R21,README〈Breaking changes〉逐條列改前、改後與使用端作法)**
 - 算主鍵所用之網址設定只有一份:契約層未另給之 `normalizeUrlOpt`、`unwrapRules` 取自身分定義之 `keyOpt`;未給 `keyOpt` 者主鍵不變.
 - `runListFetch`:`opt.identity` 與 `seen.identity` 皆給者須為同一物件;檢測層判為無效者併入 `invalid` 與 `stats.invalid`,每個成功來源之各數對得起來;抓取器 `contract` 之 `undefined`、`null` 視為未給.
 - 使用端陣列之空位視同 `undefined`,於開工前或定義期處置.

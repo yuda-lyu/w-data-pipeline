@@ -244,7 +244,7 @@ describe('unit-timeout-lock', function() {
             }
         })
 
-        it('[lock:日誌實作拋錯] error 方法拋錯者仍於落定後釋放鎖;背景之 info 拋錯不成為未處理之 rejection(子行程)', async () => {
+        it('[lock:日誌實作拋錯] error 方法拋錯者照常回報結果(R22),並於落定後釋放鎖;背景之 info 拋錯不成為未處理之 rejection(子行程)', async () => {
             const r = await runInline(`
                 let done
                 const work = new Promise((r) => { done = r })
@@ -265,7 +265,7 @@ describe('unit-timeout-lock', function() {
             `)
             assert.equal(r.err, '')
             assert.equal(r.code, 0)
-            assert.equal(r.out.trim(), 'log-boom 1', '釋放恰 1 次')
+            assert.equal(r.out.trim(), 'resolved 1', '不以日誌之錯誤 reject,釋放恰 1 次')
         })
 
         it('[lock:以落定判定] 階段自己拋出 code 為 TIMEOUT 之錯誤(已落定)→ unsettled 為空,返回前已釋放,signal 未中止(對照)', async () => {

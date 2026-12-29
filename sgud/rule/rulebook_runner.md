@@ -96,6 +96,16 @@
 
 **測試**:`test/unit-stage-policy.test.mjs`(`[policy:…]`、`[summary:…]`)。
 
+## R22 記錄器之失敗不影響進行中之工作(2026-12-29)
+
+**規則**:使用端之記錄器一律經 `util/logger.mjs` 之 `normalizeLogger` 取用;各方法拋錯、或回傳之 Promise 被拒者,皆不外流,該次回傳 `undefined`.其餘之引數、`this` 與回傳值原樣.站點各自不再包 `try`.
+
+**依據**:記錄為附加之通知,不承擔成敗.記錄常寫在 `catch` 與 `finally` 內,外流者會蓋掉原錯誤,或使其後之集合不關閉、執行鎖不釋放.
+
+**盤點指令**:`Grep "normalizeLogger\(" src`(呼叫 6 處:`definePipeline.mjs` 2、`createSeenStore.mjs`、`openCollection.mjs`、`runListFetch.mjs`、`runDetailFetch.mjs` 各 1);`Grep "opt\.log\.|spec\.log\." src`(0 處:不直接呼叫使用端之記錄器).
+
+**測試**:`test/unit-logger-throw.test.mjs`.
+
 ## R18 日誌檔名之各段須為單一檔名片段(2026-12-24)
 
 **規則**:`log/runLogger.mjs` 之 `open(runId, day?, name?)` 與 `createLogger(name)` 所收之名稱,於建資料夾之前以 `assertSegment`(wsemi `chkPath(v, name, { segment: true, nonBlank: true })`;純空白者 2026-12-28 起亦拒,R11)檢查,不合即拋 `invalid <名稱>: must be …`,不改變現行日誌檔;`day`、`name` 為 `undefined`、`null`、空字串者視為未給。why:`'../../x'` 會寫出日期夾之外;`'job:1'` 於 Windows 寫進替代資料流而檔案大小為 0。
