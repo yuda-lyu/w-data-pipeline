@@ -436,6 +436,63 @@ describe('unit-lock-unreadable', function() {
             fs.unlinkSync(file)
         })
 
+        //依 plan 使清除步驟之每次嘗試失敗於讀取('read')或刪除('del');plan 用完後照常
+        const withPlan = (file, plan, fn) => {
+            let i = 0
+            const origs = { readFileSync: fs.readFileSync, unlinkSync: fs.unlinkSync }
+            for (const [op, kind] of [['readFileSync', 'read'], ['unlinkSync', 'del']]) {
+                fs[op] = (p, ...args) => {
+                    if (plan[i] === kind && path.resolve(String(p)) === path.resolve(file)) {
+                        i++
+                        throw Object.assign(new Error('injected'), { code: kind === 'read' ? 'EPERM' : 'EBUSY' })
+                    }
+                    return origs[op].call(fs, p, ...args)
+                }
+            }
+            try {
+                return { ...withError('statSync', 'EBUSY', `${file}.none`, fn), used: i }
+            }
+            finally {
+                Object.assign(fs, origs)
+            }
+        }
+
+        it('[clear:讀取與刪除輪流失敗] 兩者共用同一份重試次數:任意次序下至多重試 3 次、要求等待合計不逾 100 毫秒;失敗 3 次以內者取得,4 次者依最後一次之原因回 ok:false,鎖檔不變', () => {
+            const unread = { ok: false, message: '另一個執行中（無法讀取鎖檔，系統錯誤碼 EPERM）', code: 'EPERM' }
+            for (let len = 0; len <= 4; len++) {
+                for (let mask = 0; mask < 2 ** len; mask++) {
+                    const plan = Array.from({ length: len }, (_, i) => (mask & (1 << i) ? 'read' : 'del'))
+                    const { file, text } = leave('clear-mixed.lock', 'dead')
+                    const x = withPlan(file, plan, () => acquireLock(file))
+                    const label = plan.join()
+                    assert.deepEqual([x.used, x.waits.length], [len, Math.min(len, 3)], label)
+                    assert.ok(x.waits.reduce((a, b) => a + b, 0) <= 100, label)
+                    if (len < 4) {
+                        assert.equal(x.r.ok, true, label)
+                        assert.deepEqual(x.r.release(), OK)
+                    }
+                    else {
+                        assert.deepEqual(x.r, plan[3] === 'read' ? unread : why('EBUSY'), label)
+                        assert.equal(fs.readFileSync(file, 'utf8'), text, label)
+                    }
+                }
+            }
+        })
+
+        it('[clear:一直讀不到] 占用與權限以外之讀取錯誤(如 EMFILE)與沒有錯誤碼者同樣重試 3 次,判為占用而不拋錯,不刪檔', () => {
+            const { file, text } = leave('clear-emfile.lock', 'stale')
+            for (const [code, shown] of [['EMFILE', 'EMFILE'], [undefined, 'UNKNOWN']]) {
+                const x = withError('readFileSync', code, file, () => acquireLock(file))
+                assertTries(x, 3, 100)
+                assert.deepEqual(x.r, { ok: false, message: `另一個執行中（無法讀取鎖檔，系統錯誤碼 ${shown}）`, code: shown })
+                assert.equal(fs.readFileSync(file, 'utf8'), text)
+                const s = withError('readFileSync', code, file, () => inspectLock(file))
+                assertTries(s, 3, 100)
+                assert.deepEqual([s.r.state, s.r.readError], ['held', shown], 'inspectLock 同此')
+            }
+            fs.unlinkSync(file)
+        })
+
         it('[clear:ENOENT] 刪除時已被他人移除 → 不重試,照常再建立一次而取得', () => {
             const { file } = leave('clear-gone.lock', 'corrupt')
             const orig = fs.unlinkSync

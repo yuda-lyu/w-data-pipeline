@@ -1,5 +1,6 @@
 import chkPath from 'wsemi/src/chkPath.mjs'
 import cstr from 'wsemi/src/cstr.mjs'
+import getDiagBriefErr from 'wsemi/src/getDiagBriefErr.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isobj from 'wsemi/src/isobj.mjs'
 import maskDiagErr from 'wsemi/src/maskDiagErr.mjs'
@@ -7,6 +8,7 @@ import maskDiagText from 'wsemi/src/maskDiagText.mjs'
 import { ContractError } from '../core/errors.mjs'
 import { errText } from '../util/errText.mjs'
 import { assertObjects, listOf } from '../util/listOf.mjs'
+import { normalizeLogger } from '../util/logger.mjs'
 import { muteReject } from '../util/muteReject.mjs'
 import { idProblem } from './idProblem.mjs'
 
@@ -108,30 +110,36 @@ async function probeMergeFalse(WOrm, path, db) {
     }
 }
 
-/** WOrm 建構函數 → 自檢結果 Promise<boolean>（支援度為建構函數之性質，每個建構函數只自檢一次） */
+/** WOrm 建構函數 → { path, db, verdict:Promise<boolean> }（支援度為建構函數之性質，每個建構函數只須判定一次；path、db 為自檢所在之位置） */
 const mergeFalseVerdicts = new WeakMap()
 
 /**
  * 確認 WOrm 支援 merge:false，否則拋錯（fail-closed，且發生於對業務集合寫入之前，資料不被誤改）。
  * 判定為「不支援」屬終態並快取；自檢本身失敗或無法判定（見 probeMergeFalse）不快取，下次呼叫重試，同樣拋錯。
+ *
+ * 【判定可共用，自檢之失敗不可】支援與否是建構函數之性質，在何處得出皆同；自檢打不開、讀不回則是該處 path／db 之問題。
+ *   同時進行之其他集合等到的若是他處之失敗，改以自己之位置重做，否則一個壞掉之資料夾會使健康之集合一起寫不進。
+ *   任一時刻至多一個自檢；同一批呼叫中每個位置至多失敗一次（失敗者即拋錯離開），故次數不逾相異之位置數。
  */
 async function assertMergeFalse(WOrm, path, db) {
-    let p = mergeFalseVerdicts.get(WOrm)
-    if (!p) {
-        p = probeMergeFalse(WOrm, path, db)
-        mergeFalseVerdicts.set(WOrm, p)
-        p.catch(() => {
-            if (mergeFalseVerdicts.get(WOrm) === p) mergeFalseVerdicts.delete(WOrm)
-        })
+    for (;;) {
+        let probe = mergeFalseVerdicts.get(WOrm)
+        if (!probe) {
+            probe = { path, db, verdict: probeMergeFalse(WOrm, path, db) }
+            mergeFalseVerdicts.set(WOrm, probe)
+        }
+        let supported
+        try {
+            supported = await probe.verdict
+        }
+        catch (err) {
+            if (mergeFalseVerdicts.get(WOrm) === probe) mergeFalseVerdicts.delete(WOrm) // 先醒者可能已換上自己之自檢，不可誤刪
+            if (probe.path !== path || probe.db !== db) continue
+            throw new Error(`replace 無法確認 WOrm 是否支援 merge:false（自檢失敗：${errText(maskDiagErr(err))}）；replace 需要 ${MERGE_FALSE_NEED}，未確認前不寫入`)
+        }
+        if (!supported) throw new ContractError(`replace 需要支援 save 之 merge:false（整筆覆寫）的 WOrm（${MERGE_FALSE_NEED}）；注入之 WOrm 未依該選項整筆覆寫，舊鍵會殘留，故拒絕寫入`)
+        return
     }
-    let supported
-    try {
-        supported = await p
-    }
-    catch (err) {
-        throw new Error(`replace 無法確認 WOrm 是否支援 merge:false（自檢失敗：${errText(maskDiagErr(err))}）；replace 需要 ${MERGE_FALSE_NEED}，未確認前不寫入`)
-    }
-    if (!supported) throw new ContractError(`replace 需要支援 save 之 merge:false（整筆覆寫）的 WOrm（${MERGE_FALSE_NEED}）；注入之 WOrm 未依該選項整筆覆寫，舊鍵會殘留，故拒絕寫入`)
 }
 
 /**
@@ -167,13 +175,14 @@ async function assertMergeFalse(WOrm, path, db) {
  * 【close 不可省】close() 釋放 LMDB env 的檔案鎖。未關閉時 Windows 下該資料夾會被
  * 行程持有，後續刪除靜默失敗，且存活行程仍讀得到舊映射（「刪了、重建了」的假象）。
  *
- * @param {{WOrm:Function, path:string, db:string, cl:string}} opt WOrm 為注入之 ORM 建構函數
- *     （如 w-orm-lmdb 之 WOrm，見上方「WOrm 由外部注入」）
+ * @param {{WOrm:Function, path:string, db:string, cl:string, log:object}} opt WOrm 為注入之 ORM 建構函數
+ *     （如 w-orm-lmdb 之 WOrm，見上方「WOrm 由外部注入」）；log 選填，關閉失敗時記一則 warn
  * @returns {object} 集合物件：{ cl, raw, select, get, insertNew, patch, replace, del, count, close }
  */
 export function openCollection(opt = {}) {
     if (opt === null) opt = {} // null 視同未給(規格 V4;原洩內部 TypeError)
     const { WOrm, path, db, cl } = opt
+    const log = normalizeLogger(opt.log)
     if (typeof WOrm !== 'function') throw new ContractError(`openCollection 的 WOrm（ORM 建構函數）必填，請注入 w-orm-lmdb 之 WOrm 或相容實作`)
     // path／db／cl 之判定集中取 wsemi chkPath(非空白字串；db／cl 另須為單一路徑段)，訊息為 V19 之 `invalid <name>: must be …`，不回顯傳入值
     // （省略 db 會落到套件預設的 'worm'、省略 cl 落到 'test'，等同開到空庫，故一律拒收）
@@ -327,18 +336,31 @@ export function openCollection(opt = {}) {
             return rs.length
         },
 
+        /**
+     * 關閉集合。失敗亦不拋錯：已寫入之資料不受影響，且關閉常寫在 finally，拋錯會蓋掉原錯誤；
+     * 但檔案鎖可能未釋放（見上方「close 不可省」），故以回傳值與一則 warn（有給 opt.log 者）告知。
+     * 訊息只有集合名與錯誤類別、代碼，不含儲存層之原訊息：其中常有資料夾路徑。
+     * @returns {Promise<{ok:boolean, message:string}>} 成功為 { ok:true, message:'' }
+     */
         async close() {
             try {
                 await wo.close()
+                return { ok: true, message: '' }
             }
-            catch { /* 關閉失敗不影響已寫入資料 */ }
+            catch (e) {
+                const { errType, errCode } = getDiagBriefErr(e, { codes: ['lmdb'] })
+                const message = `集合未能正常關閉（cl=${cl}，${errType}${errCode ? ` ${errCode}` : ''}）`
+                log.warn(message)
+                return { ok: false, message }
+            }
         },
     }
 }
 
 /**
  * 開啟多個集合並在結束後一律關閉（即使中途拋錯；開到一半失敗者，已開啟之集合亦全部關閉後才拋出原錯）。
- * @param {{WOrm:Function, path:string, db:string, cls:Record<string,string>}} opt cls：對外名稱 → 實際集合名
+ * @param {{WOrm:Function, path:string, db:string, cls:Record<string,string>, log:object}} opt cls：對外名稱 → 實際集合名；
+ *     log 選填，某集合關閉失敗時記一則 warn（不影響回傳值，其餘集合照常關閉）
  * @param {Function} fn  ((cols)=>Promise)
  * @returns {Promise<any>} fn 的回傳值
  */
@@ -347,7 +369,7 @@ export async function withCollections(opt, fn) {
     const opened = []
     try {
         for (const n of Object.keys(opt.cls || {})) {
-            const col = openCollection({ WOrm: opt.WOrm, path: opt.path, db: opt.db, cl: opt.cls[n] })
+            const col = openCollection({ WOrm: opt.WOrm, path: opt.path, db: opt.db, cl: opt.cls[n], log: opt.log })
             opened.push(col)
             // 對外名稱來自呼叫端:以 defineProperty 建自有鍵，'__proto__' 等名稱不會被當成改原型之賦值而遺失
             Object.defineProperty(cols, n, { value: col, enumerable: true, writable: true, configurable: true })

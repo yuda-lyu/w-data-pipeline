@@ -92,7 +92,8 @@ export const defaultIdentityOf = makeDefaultIdentityOf()
  *                                      或自訂函數（回傳值之規定見該函數）。不設預設值的理由見 keyOf.mjs 之 resolveKeyOf。
  * @param {Function} [spec.identityOf]  ((item)=>string) 自然鍵取用函數；預設 key → canonicalUrl → url。
  *                                      須同步回傳字串或有限數字（或只含其一之陣列）；沒有自然鍵者回傳空字串、undefined、null 或 false
- * @param {object} [spec.keyOpt]        傳給策略函數的參數（normalizeUrlOpt／unwrapRules）
+ * @param {object} [spec.keyOpt]        傳給策略函數的參數（normalizeUrlOpt／unwrapRules）；以網址查詢時之正規化亦用它，
+ *                                      契約層（normalizeItem、normalizeItems、runListFetch）未另給此兩鍵者同樣取自這裡，入庫與查詢才會是同一主鍵
  * @returns {object} 身分物件：{ naturalKeyOf, of, describe }；of(item) 由項目或鬆散字串算出主鍵之文字，
  *     自然鍵為空或策略函數回傳空值時回空字串（呼叫端據此判為無效項）；自訂 identityOf 與策略函數之回傳不是鍵者
  *     （Promise、物件、true、NaN、Infinity 等）拋 ContractError
@@ -128,6 +129,8 @@ export function createIdentity(spec = {}) {
 
     return {
         __kind: 'identity',
+        /** 內部：供契約層取網址設定（見 itemContract.mjs 之 convertItem）；為同一物件而非複本，內容於算主鍵時才讀 */
+        __keyOpt: keyOpt,
         naturalKeyOf,
         of,
         /** 可讀摘要，供啟動日誌記錄「這次用什麼身分定義」——事後查去重異常時的第一手證據 */

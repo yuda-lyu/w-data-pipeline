@@ -10,7 +10,7 @@ const DEFAULT_DROP_PARAMS = /^(utm_|fbclid|gclid|ref|ref_src|source)/i
 /** 要剝除之參數樣式：未給取預設；單一正規式或正規式陣列，其他值即拋（給字串時會整批靜默不正規化，去重隨之失效） */
 function dropParamsOf(v) {
     const list = Array.isArray(v) ? v : [v ?? DEFAULT_DROP_PARAMS]
-    if (!list.every((re) => re instanceof RegExp)) {
+    if (Array.from(list, (re) => re instanceof RegExp).includes(false)) { // 不用 every：它略過稀疏陣列之洞，少一個樣式而看不出來
         throw new ContractError('invalid opt.dropParams: must be a RegExp or an array of RegExp')
     }
     return list
@@ -42,10 +42,11 @@ export function normalizeUrl(url, opt = {}) {
     try {
         const u = new URL(String(url).trim())
         u.hash = ''
-        for (const p of [...u.searchParams.keys()]) {
-            // 用 search 而非 test：帶 g、y 旗標者之 test 會沿用上次之 lastIndex 而漏刪
-            if (dropParams.some((re) => p.search(re) !== -1)) u.searchParams.delete(p)
-        }
+        // 一次篩完再寫回：逐個 delete 者每刪一次即重建整段查詢字串，耗時隨參數個數平方成長。
+        // 用 search 而非 test：帶 g、y 旗標者之 test 會沿用上次之 lastIndex 而漏刪
+        const all = [...u.searchParams]
+        const kept = all.filter(([k]) => !dropParams.some((re) => k.search(re) !== -1))
+        if (kept.length < all.length) u.search = new URLSearchParams(kept) // 沒有可剝除者不寫回：重新序列化會改變編碼（%20 成為 +）
         let s = u.toString()
         if (s.endsWith('/') && u.pathname !== '/') s = s.slice(0, -1)
         return s
@@ -72,10 +73,11 @@ export const DEFAULT_UNWRAP_RULES = [
 /**
  * 解開轉址連結，取出真實網址；無規則命中即原樣回傳。
  * @param {string} url
- * @param {Array<{host:string, path:string, param:string}>} [rules]
+ * @param {Array<{host:string, path:string, param:string}>} [rules] 未給（含 null 等空值）用 DEFAULT_UNWRAP_RULES；空陣列＝不解轉址
  * @returns {string}
  */
-export function unwrapRedirectUrl(url, rules = DEFAULT_UNWRAP_RULES) {
+export function unwrapRedirectUrl(url, rules) {
+    if (!rules) rules = DEFAULT_UNWRAP_RULES // 空值不可當成「不解」：契約層與身分層皆轉交使用端之值，兩側須得同一結果（規則帳本 R15）
     try {
         const u = new URL(String(url).trim())
         const host = u.hostname.replace(/^www\./, '')

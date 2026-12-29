@@ -13,6 +13,9 @@ import { attemptFetch, attemptTimeoutOf } from './attemptFetch.mjs'
 /** 來源之日誌標籤 */
 const sourceLabel = (src) => labelOf(src, ['name', 'url', 'id'], '未命名來源')
 
+/** 抓取器之契約參數中有給之鍵：undefined、null 視為未給，才不會蓋掉 opt.contract 之值（與 runDetailFetch 之 minTextChars 同一規則） */
+const givenOf = (contract) => Object.fromEntries(Object.entries(contract || {}).filter(([, v]) => v !== undefined && v !== null))
+
 /**
  * 來源於抓取之後拋錯（格式檢查、filter、去重占位）之結果物件；onSource 與回傳之 results 取同一份內容。
  *
@@ -58,9 +61,11 @@ function thrownResult(src, r, added = []) {
  * @param {number} [opt.concurrency=1] 併發來源數（正整數，對同一站台請保守；數字字串亦收；給了而無效者視同未給＝1，於開工前判一次）
  * @param {number} [opt.timeoutMs]     全域單次抓取上限（毫秒，0～2147483647 之整數，0＝不設限；抓取器自身宣告者優先；
  *                                     數字字串亦收；給了而無效者視同未給，於開工前判一次）
- * @param {object} [opt.contract]      契約參數：maxItems／maxTextChars／unwrap／unwrapRules／normalizeUrlOpt
- * @param {object} [opt.identity]      身分定義；未給則沿用 seen.identity。
- *                                     契約層與檢測層共用同一份，兩邊才會算出同一組主鍵。
+ * @param {object} [opt.contract]      契約參數：maxItems／maxTextChars／unwrap／unwrapRules／normalizeUrlOpt。
+ *                                     抓取器自身之 contract 逐鍵優先（其值為 undefined、null 者視為未給），值為物件者整包取代、不逐層合併；
+ *                                     兩處皆未給之 unwrapRules、normalizeUrlOpt 取自身分定義之 keyOpt（見 normalizeItem）
+ * @param {object} [opt.identity]      身分定義；未給則沿用 seen.identity。契約層與檢測層共用同一份，兩邊才會算出同一組主鍵：
+ *                                     與 opt.seen 皆給者須為 seen.identity 本身，否則拋 ContractError
  * @param {Function} [opt.filter]  ((items, meta)=>Array|Promise)
  *        業務過濾接縫：格式檢查之後、去重占位（admit）之前。收整批已正規化項目與
  *        meta { source, fetcher, ctx }，回傳「要保留的陣列」，元素皆須為物件（不論有沒有給 seen）。
@@ -75,21 +80,29 @@ function thrownResult(src, r, added = []) {
  * @returns {Promise<{results:Array, stats:object, fresh:Array}>} results 為逐來源結果；
  *     stats 為總計（sources／ok／failed／items／filtered／fresh／dup／invalid）；
  *     fresh 為本輪實際入庫的新記錄（已含主鍵 id），可直接接下游。
+ *     成功之來源，items（通過格式檢查與批內去重者）之數恰為 filtered＋dupCount＋fresh＋檢測層判為無效者之和。
+ *     invalid 為 [{ reason, raw }]：先列不符格式者（raw 為抓取器回傳之原始項目），再列檢測層無法識別或主鍵無法入庫者
+ *     （如 filter 清掉了識別欄位；raw 為交給檢測層之項目），stats.invalid 含兩者。
+ *     maxItems 截去之項目不在 items 內，亦不計入任何一欄。
  *     占位寫入失敗之來源為 ok:false、reason:'throw'；其中已確認新增者仍在 fresh（取自該錯誤之 added）。
  *     整批寫入失敗而無從得知哪幾筆已寫入者不在 fresh，下一輪會判為重複，後續處理須以記錄之狀態欄取件
- * @throws {ContractError} sources 非陣列，或（strictUnhandled 未設為 false 時）有來源無抓取器可處理時拋出
+ * @throws {ContractError} sources 非陣列、identity 與 seen.identity 不是同一物件，或（strictUnhandled 未設為 false 時）有來源無抓取器可處理時拋出，
+ *     皆於開工前（陣列之空位視為 undefined 之來源）
  */
 export async function runListFetch(opt = {}) {
     if (opt === null) opt = {} // null 視同未給(規格 V4;原洩內部 TypeError)
-    const log = normalizeLogger(opt.log)
-    const { registry, seen, ctx } = opt
+    const { registry, seen, ctx, log: given } = opt
+    const log = normalizeLogger(given)
+    // 本函數印得出警告者，檢測器不再以自己之日誌印同一批；印不出者留給檢測器印
+    const canWarn = typeof given?.warn === 'function' || typeof given?.info === 'function'
     const sources = listOf(opt.sources, 'opt.sources')
     // 數值選項之判讀集中於 util/numSetting（規則帳本 R9）：開工前判一次，給了而無效者視同未給（K3）
     const globalLimit = readNum(opt.concurrency, 'concurrency')
     const globalTimeoutMs = readNum(opt.timeoutMs, 'timeoutMs')
-    // 身分定義優先取自 seen——契約層的批內去重與檢測層的入庫判定必須同一份，
-    // 各自算會讓兩邊擋掉的不是同一批（見 dedup/identity.mjs）
-    const identity = opt.identity || seen?.identity || null
+    // 契約層的批內去重與檢測層的入庫判定必須同一份身分定義，
+    // 各自算會讓兩邊擋掉的不是同一批（見 dedup/identity.mjs）；兩者皆給而不同者於下方拒收
+    const seenIdentity = seen?.identity || null
+    const identity = opt.identity || seenIdentity
 
     // ── 抓取器解析前置（不進 mapLimit）──
     // 解析失敗屬設定錯誤（來源加了新 kind 卻忘了註冊、指名了不存在的抓取器），
@@ -99,7 +112,12 @@ export async function runListFetch(opt = {}) {
     // 網路／429／逾時等 operational 失敗才進逐來源隔離。
     // 註：registry.resolve 對「指名但未註冊」自行拋 ContractError，在此處同樣直接外拋。
     const resolved = muteOnThrow(sources, () => {
-        const rs = sources.map((src) => ({ src, fetcher: registry.resolve('list', src, ctx) }))
+        // 無從得知使用端要以哪一份為準，且定義是否相同無法比對（可為任意函數），故只認同一物件
+        if (seenIdentity && identity !== seenIdentity) {
+            muteReject(identity)
+            throw new ContractError('invalid opt.identity: must be the same object as opt.seen.identity when both are given')
+        }
+        const rs = Array.from(sources, (src) => ({ src, fetcher: registry.resolve('list', src, ctx) })) // 不用 map：稀疏陣列之洞會留到之後才拋內部錯誤
         const at = rs.flatMap((x, i) => (x.fetcher ? [] : [i]))
         if (at.length && opt.strictUnhandled !== false) {
             // 只列索引，不列來源名稱／網址：那是資料，不進錯誤訊息（V20）
@@ -145,7 +163,7 @@ export async function runListFetch(opt = {}) {
         // 格式檢查：回傳非陣列屬抓取器實作錯誤，此處讓它拋出（不當成「沒抓到」）
         const { items, invalid, dupInBatch } = normalizeItems(raw, {
             ...(opt.contract || {}),
-            ...(fetcher.contract || {}),
+            ...givenOf(fetcher.contract),
             identity,
             source: src,
             fetcherId: fetcher.id,
@@ -173,9 +191,15 @@ export async function runListFetch(opt = {}) {
         let dupCount = 0
         if (seen) {
             try {
-                const r = await seen.admit(kept, { toRecord: opt.toRecord, meta: { source: src, fetcher } })
+                const r = await seen.admit(kept, { toRecord: opt.toRecord, meta: { source: src, fetcher }, __quiet: canWarn })
                 fresh = r.fresh
                 dupCount = r.dup
+                // 契約層收下而檢測層識別不出者（如 filter 清掉了 key 與 url）：不列入就憑空少了幾項，來源仍為成功
+                const lost = Array.isArray(r.invalid) ? r.invalid : [] // 自製之檢測器可能不回傳此欄
+                for (const x of lost) invalid.push({ reason: x.reason, raw: x.item })
+                if (lost.length) {
+                    log.warn(`來源[${label}] 有 ${lost.length} 項無法識別而未放行：${oneline(lost.map((x) => x.reason).join('；'), 200)}`)
+                }
             }
             catch (e) {
                 if (Array.isArray(e?.added)) placed.set(entry, e.added)

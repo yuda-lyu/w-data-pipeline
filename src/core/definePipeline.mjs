@@ -146,7 +146,7 @@ export function definePipeline(spec) {
     const policy = getPolicy(spec, `pipeline[${name}]`)
 
     // 允許直接寫 spec 物件（省去每段都包一層 defineStage），但一律經契約檢查
-    const stages = spec.stages.map((s) => (isRunnable(s) ? s : defineStage(s)))
+    const stages = Array.from(spec.stages, (s) => (isRunnable(s) ? s : defineStage(s))) // 不用 map：它略過稀疏陣列之洞，之後才拋內部錯誤
 
     // 名稱重複會讓日誌與統計對不起來（兩段同名時無法判斷是哪一段失敗），故定義期即擋
     const seen = new Set()

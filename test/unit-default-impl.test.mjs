@@ -17,6 +17,7 @@ import * as lockMod from '../src/lock/executionLock.mjs'
 import * as deadlineMod from '../src/budget/deadline.mjs'
 import * as budgetMod from '../src/budget/budget.mjs'
 import * as loggerMod from '../src/log/runLogger.mjs'
+import * as attemptMod from '../src/fetch/attemptFetch.mjs'
 
 const { definePipeline, runPipeline, acquireLock, inspectLock, deadlineMsOf, budgetOf, createLogger } = WDataPipeline
 
@@ -118,6 +119,28 @@ describe('unit-default-impl', function() {
                     assert.equal(WDataPipeline[k], mod[k], `${k} 主入口與模組同一引用`)
                 }
             }
+        })
+
+        it('主入口物件之 attemptFetch、attemptTimeoutOf 與深層路徑為同一引用;自行走抓取流程者可由兩者得到與 runListFetch 相同之時限、重試與 signal', async () => {
+            const { attemptFetch, attemptTimeoutOf, defineFetcher } = WDataPipeline
+            assert.equal(typeof attemptFetch, 'function')
+            assert.equal(attemptFetch, attemptMod.attemptFetch)
+            assert.equal(attemptTimeoutOf, attemptMod.attemptTimeoutOf)
+            const got = []
+            const fetcher = defineFetcher({
+                id: 'f',
+                retries: 1,
+                timeoutMs: 20,
+                fetch: (target, ctx, { signal, attempt }) => {
+                    got.push({ target, ctx, signal })
+                    return attempt === 0 ? new Promise(() => {}) : 'v'
+                },
+            })
+            assert.equal(attemptTimeoutOf(fetcher, 7), 20)
+            assert.equal(attemptTimeoutOf(defineFetcher({ id: 'g', fetch: () => 1 }), 7), 7)
+            const ctx = {}
+            assert.equal(await attemptFetch(fetcher, 'T', ctx, attemptTimeoutOf(fetcher, 7)), 'v')
+            assert.deepEqual(got.map((x) => [x.target, x.ctx === ctx, x.signal.aborted]), [['T', true, true], ['T', true, false]])
         })
 
         it('經主入口取得之鎖,深層路徑之 inspectLock／acquireLock 亦視為本行程持有(登記表 HELD 只有一份)', () => {

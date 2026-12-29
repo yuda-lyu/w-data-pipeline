@@ -36,8 +36,8 @@ import { ContractError } from '../core/errors.mjs'
  * @param {string|Function} [opt.keyOf]      主鍵策略（identity 未給時必填）；自訂函數之回傳不是鍵者（見 keyOf.mjs 之 resolveKeyOf），
  *     下列各方法於寫入之前拋 ContractError
  * @param {Function} [opt.identityOf]  ((item)=>string)  自然鍵取用函數（預設 key → canonicalUrl → url）；回傳不是鍵者同樣拋 ContractError
- * @param {object} [opt.keyOpt]
- * @param {object} [opt.log]
+ * @param {object} [opt.keyOpt]      normalizeUrlOpt／unwrapRules；入庫與以網址查詢皆用它（見 createIdentity 之 spec.keyOpt）
+ * @param {object} [opt.log]         記錄判為無效之項目數，以及自行開啟之集合關閉失敗（lmdb 自帶 log 者後者用該份）
  * @returns {object} 檢測器：{ collection, identity, idOf, has, peek, admit, mark, count, close }
  */
 export function createSeenStore(opt = {}) {
@@ -48,8 +48,9 @@ export function createSeenStore(opt = {}) {
     let owned = false
     let col = opt.collection
     if (!col) {
-        if (!opt.lmdb) throw new ContractError('createSeenStore 需要 collection 或 lmdb 其中之一')
-        col = openCollection(opt.lmdb)
+        const at = opt.lmdb
+        if (!at) throw new ContractError('createSeenStore 需要 collection 或 lmdb 其中之一')
+        col = openCollection({ WOrm: at.WOrm, path: at.path, db: at.db, cl: at.cl, log: at.log ?? opt.log })
         owned = true // 自己開的自己關；外部傳進來的由外部管生命週期
     }
 
@@ -136,7 +137,8 @@ export function createSeenStore(opt = {}) {
                 return { ...base, id: u.id }
             })
             const r = await col.insertNew(recs)
-            if (invalid.length) log.warn(`去重檢測：${invalid.length} 項無法識別而未放行`)
+            // __quiet 為內部選項：runListFetch 會以自己之日誌連同來源名稱與原因印出，同一批不印兩次
+            if (invalid.length && !o.__quiet) log.warn(`去重檢測：${invalid.length} 項無法識別而未放行`)
             return { fresh: r.added, dup: r.dupCount, invalid }
         },
 
@@ -168,9 +170,12 @@ export function createSeenStore(opt = {}) {
             return col.count()
         },
 
-        /** 自行開啟的集合才由本物件關閉；外部注入者不代管（避免關掉呼叫端還在用的連線） */
+        /**
+     * 自行開啟的集合才由本物件關閉；外部注入者不代管（避免關掉呼叫端還在用的連線）。
+     * @returns {Promise<{ok:boolean, message:string}>} 同集合之 close；不代管者 ok 為 true
+     */
         async close() {
-            if (owned) await col.close()
+            return owned ? col.close() : { ok: true, message: '' }
         },
     }
 }

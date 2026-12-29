@@ -44,6 +44,7 @@ const NO_ID = '記錄缺少非空字串 id（會被指派隨機 id 而永遠無�
 const NOT_KEY = 'invalid return value of identityOf: must be a string or a finite number'
 const NOT_ID = 'invalid return value of keyOf: must be a string or a finite number'
 const RAW1 = 'invalid rawItems[1]: must not be a Promise'
+const BOTH = 'invalid opt.identity: must be the same object as opt.seen.identity when both are given'
 const REG = 'registered: f(list:k) / slow(list:slow) / d(detail:k)'
 const NOPE = contract('目標指名了未註冊的抓取器：nope（已註冊：f、slow、d）')
 
@@ -55,6 +56,8 @@ const SITES = {
     'detail items 元素': [`detail({ items: [src, bad(), bad()] })`, contract(`invalid opt.items: every item must be handled by a registered detail fetcher (unhandled index: 1, 2; ${REG})`)],
     'detail items 前一元素先拋錯': [`detail({ items: [{ fetcher: 'nope' }, bad()] })`, NOPE],
     'detail items 元素(strictUnhandled:false)': [`detail({ strictUnhandled: false, items: [src, bad()] })`, 'Error: no-fetcher'],
+    'identity 與 seen 不同(sources 元素)': [`list({ sources: [src, bad(), bad()], seen: seenOf(), identity: WDP.createIdentity({ keyOf: 'asis' }) })`, contract(BOTH)],
+    'identity 本身': [`list({ seen: seenOf(), identity: bad() })`, contract(BOTH)],
     'filter 之回傳(無 seen)': [`list({ filter: (xs) => [...xs, bad(), bad()] })`, contract('invalid items[1]: must be an object')],
     'filter 之回傳(有 seen)': [`list({ filter: (xs) => [...xs, bad(), bad()], seen: seenOf() })`, contract('invalid items[1]: must be an object')],
     '抓取器回傳之陣列': [`list({ out: () => [it, bad(), bad()] })`, contract(RAW1)],

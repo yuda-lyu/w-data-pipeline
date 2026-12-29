@@ -8,7 +8,7 @@ import { mkLog } from './tools/testKit.mjs'
 let { defineFetcher, createFetcherRegistry, runListFetch, runDetailFetch, createSeenStore, normalizeItems, normalizeContent, ContractError } = WDataPipeline
 
 //delay
-let delay = (ms) => new Promise((r) => setTimeout(r, ms))
+let delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 //LMDB測試資料夾(mocha --parallel為逐檔分程序, 本檔專用資料夾不與他檔互撞)
 let fdDb = './_test_wdp_fetch'
@@ -151,19 +151,29 @@ describe('fetch-runner', function() {
                 let registry = createFetcherRegistry([
                     { id: 'sim', role: 'list', kinds: ['sim'], fetch: (src) => src.items },
                 ])
-                let sources1 = [{ id: 's1', name: '模擬源', kind: 'sim', items: [
-                    { url: 'https://example.com/1', title: 'T1' },
-                    { url: 'https://example.com/2', title: 'T2' },
-                ] }]
+                let sources1 = [{
+                    id: 's1',
+                    name: '模擬源',
+                    kind: 'sim',
+                    items: [
+                        { url: 'https://example.com/1', title: 'T1' },
+                        { url: 'https://example.com/2', title: 'T2' },
+                    ]
+                }]
                 let r1 = await runListFetch({ sources: sources1, registry, seen, toRecord: (it) => ({ ...it, status: 'new' }) })
                 assert.strictEqual(r1.stats.fresh, 2)
                 assert.strictEqual(r1.fresh[0].status, 'new')
                 assert.ok(r1.fresh[0].id) //已含主鍵
 
-                let sources2 = [{ id: 's1', name: '模擬源', kind: 'sim', items: [
-                    { url: 'https://example.com/2', title: 'T2' }, //已抓過
-                    { url: 'https://example.com/3', title: 'T3' }, //新
-                ] }]
+                let sources2 = [{
+                    id: 's1',
+                    name: '模擬源',
+                    kind: 'sim',
+                    items: [
+                        { url: 'https://example.com/2', title: 'T2' }, //已抓過
+                        { url: 'https://example.com/3', title: 'T3' }, //新
+                    ]
+                }]
                 let r2 = await runListFetch({ sources: sources2, registry, seen })
                 assert.strictEqual(r2.stats.fresh, 1)
                 assert.strictEqual(r2.stats.dup, 1)
@@ -175,10 +185,15 @@ describe('fetch-runner', function() {
 
         it('單一來源失敗只跳過該來源, 其他來源照常', async function() {
             let registry = createFetcherRegistry([
-                { id: 'sim', role: 'list', kinds: ['sim'], fetch: (src) => {
-                    if (src.bad) throw new Error('站台掛了')
-                    return src.items
-                } },
+                {
+                    id: 'sim',
+                    role: 'list',
+                    kinds: ['sim'],
+                    fetch: (src) => {
+                        if (src.bad) throw new Error('站台掛了')
+                        return src.items
+                    }
+                },
             ])
             let sources = [
                 { id: 'bad', kind: 'sim', bad: true },
@@ -194,7 +209,14 @@ describe('fetch-runner', function() {
         it('strictUnhandled 預設: 有來源無抓取器 → 開工前整批拋 ContractError(任何來源都不開抓)', async function() {
             let fetched = false
             let registry = createFetcherRegistry([
-                { id: 'sim', role: 'list', kinds: ['sim'], fetch: () => { fetched = true; return [] } },
+                {
+                    id: 'sim',
+                    role: 'list',
+                    kinds: ['sim'],
+                    fetch: () => {
+                        fetched = true; return []
+                    }
+                },
             ])
             let sources = [
                 { id: 'ok', kind: 'sim', items: [] },
@@ -223,12 +245,18 @@ describe('fetch-runner', function() {
                 let registry = createFetcherRegistry([
                     { id: 'sim', role: 'list', kinds: ['sim'], fetch: (src) => src.items },
                 ])
-                let sources = [{ id: 's1', kind: 'sim', items: [
-                    { url: 'https://example.com/keep' },
-                    { url: 'https://example.com/drop' },
-                ] }]
+                let sources = [{
+                    id: 's1',
+                    kind: 'sim',
+                    items: [
+                        { url: 'https://example.com/keep' },
+                        { url: 'https://example.com/drop' },
+                    ]
+                }]
                 let r1 = await runListFetch({
-                    sources, registry, seen,
+                    sources,
+                    registry,
+                    seen,
                     filter: (items) => items.filter((it) => !it.url.includes('drop')),
                 })
                 assert.strictEqual(r1.stats.filtered, 1)
@@ -325,11 +353,16 @@ describe('fetch-runner', function() {
 
         it('links 產物: 正文可空, 統計計入 links', async function() {
             let registry = createFetcherRegistry([
-                { id: 'curl', role: 'detail', match: () => true, fetch: () => ({
-                    ok: true,
-                    text: '',
-                    links: [{ url: 'https://example.com/l1', text: 'L1' }, { url: 'javascript:void(0)' }],
-                }) },
+                {
+                    id: 'curl',
+                    role: 'detail',
+                    match: () => true,
+                    fetch: () => ({
+                        ok: true,
+                        text: '',
+                        links: [{ url: 'https://example.com/l1', text: 'L1' }, { url: 'javascript:void(0)' }],
+                    })
+                },
             ])
             let r = await runDetailFetch({ items: [{ url: 'https://example.com/digest' }], registry })
             assert.strictEqual(r.results[0].ok, true)
@@ -339,9 +372,17 @@ describe('fetch-runner', function() {
         it('逾時判 timeout, 且該次嘗試之 AbortSignal 已被觸發(合作式取消)', async function() {
             let aborted = false
             let registry = createFetcherRegistry([
-                { id: 'slow', role: 'detail', match: () => true, timeoutMs: 30, fetch: (item, ctx, { signal }) => new Promise(() => {
-                    signal.addEventListener('abort', () => { aborted = true })
-                }) },
+                {
+                    id: 'slow',
+                    role: 'detail',
+                    match: () => true,
+                    timeoutMs: 30,
+                    fetch: (item, ctx, { signal }) => new Promise(() => {
+                        signal.addEventListener('abort', () => {
+                            aborted = true
+                        })
+                    })
+                },
             ])
             let r = await runDetailFetch({ items: [{ url: 'https://example.com/slow' }], registry })
             assert.strictEqual(r.results[0].ok, false)
@@ -352,11 +393,17 @@ describe('fetch-runner', function() {
         it('retries: 首次失敗後重試成功, attempt 序號遞增', async function() {
             let attempts = []
             let registry = createFetcherRegistry([
-                { id: 'flaky', role: 'detail', match: () => true, retries: 1, fetch: (item, ctx, { attempt }) => {
-                    attempts.push(attempt)
-                    if (attempt === 0) throw new Error('first fail')
-                    return { ok: true, text: 'y'.repeat(50) }
-                } },
+                {
+                    id: 'flaky',
+                    role: 'detail',
+                    match: () => true,
+                    retries: 1,
+                    fetch: (item, ctx, { attempt }) => {
+                        attempts.push(attempt)
+                        if (attempt === 0) throw new Error('first fail')
+                        return { ok: true, text: 'y'.repeat(50) }
+                    }
+                },
             ])
             let r = await runDetailFetch({ items: [{ url: 'https://example.com/flaky' }], registry })
             assert.deepStrictEqual(attempts, [0, 1])

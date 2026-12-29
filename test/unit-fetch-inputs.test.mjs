@@ -67,6 +67,26 @@ describe('unit-fetch-inputs', function() {
             assert.equal(reg.resolve('list', { url: 'miss' }), null)
         })
 
+        it('[match:兩個流程] runListFetch 之來源、runDetailFetch 之項目,連同 opt.ctx 原樣交給 match', async () => {
+            const ctx = { tag: 'c' }
+            const got = []
+            const registry = createFetcherRegistry(['list', 'detail'].map((role) => fetcher({
+                id: role,
+                role,
+                match: (t, c) => {
+                    got.push([role, t, c])
+                    return true
+                },
+                fetch: async () => (role === 'list' ? [] : { ok: true, text: 'x' }),
+            })))
+            const src = { id: 's' }
+            const item = { id: 'i' }
+            await runListFetch({ registry, ctx, sources: [src] })
+            await runDetailFetch({ registry, ctx, items: [item] })
+            assert.deepEqual(got.map((x) => x[0]), ['list', 'detail'])
+            assert.ok(got[0][1] === src && got[1][1] === item && got.every((x) => x[2] === ctx))
+        })
+
         it('[match:同步拋錯] 原錯外拋(對照)', () => {
             const orig = new Error('m')
             const reg = createFetcherRegistry([fetcher({ match: throwing(orig) })])

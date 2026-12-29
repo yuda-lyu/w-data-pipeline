@@ -441,6 +441,149 @@ describe('unit-collection-write', function() {
         })
     })
 
+    describe('關閉失敗:不拋,由日誌與回傳值告知', function() {
+
+        const FD = './test/_tmp/unused/secret-dir'
+        const OK = { ok: true, message: '' }
+        //close 之行為由 fn 決定;closed 記各集合關閉之次序
+        const mkW = (fn, closed = []) => ({ cl }) => ({
+            close: () => {
+                closed.push(cl)
+                return fn(cl)
+            }
+        })
+        const boom = (v) => () => {
+            throw v
+        }
+        const busy = () => Object.assign(new Error(`EBUSY: resource busy, unlink '${FD}/data.mdb'`), { code: 'EBUSY' })
+        const base = { path: FD, db: 'd' }
+
+        it('[close:失敗] reject 與同步拋錯皆不外拋:回 { ok:false, message },日誌恰一則 warn 且文字相同;只含集合名與錯誤類別,不含路徑與原訊息', async () => {
+            for (const [fail, brief] of [
+                [async () => boom(busy())(), 'Error EBUSY'], [boom(busy()), 'Error EBUSY'],
+                [boom(new TypeError(`x ${FD}`)), 'TypeError'], [() => Promise.reject(), 'undefined'],
+                [boom(Object.assign(new Error('x'), { code: 'MDB_BAD_TXN' })), 'Error MDB_BAD_TXN'],
+            ]) {
+                const L = mkLog()
+                const want = `集合未能正常關閉（cl=c1，${brief}）`
+                const col = openCollection({ ...base, WOrm: mkW(fail), cl: 'c1', log: L.log })
+                assert.deepEqual(await col.close(), { ok: false, message: want })
+                assert.deepEqual(L.lines, [{ level: 'warn', msg: want }])
+                assert.deepEqual(await openCollection({ ...base, WOrm: mkW(fail), cl: 'c1' }).close(), { ok: false, message: want }, '沒有 log 者仍由回傳值得知')
+            }
+        })
+
+        it('[close:成功] 回 { ok:true, message:\'\' },不記日誌(對照)', async () => {
+            const L = mkLog()
+            assert.deepEqual(await openCollection({ ...base, WOrm: mkW(async () => {}), cl: 'c1', log: L.log }).close(), OK)
+            assert.deepEqual(L.lines, [])
+        })
+
+        it('[close:檢測器] 自行開啟之集合:以檢測器之 log 記一次,回傳集合之結果;lmdb 自帶 log 者用它;外部傳入之集合不代關,回 ok:true', async () => {
+            const lmdb = { ...base, WOrm: mkW(boom(busy())), cl: 'c1' }
+            const want = { ok: false, message: '集合未能正常關閉（cl=c1，Error EBUSY）' }
+            const a = mkLog()
+            assert.deepEqual(await createSeenStore({ lmdb, keyOf: 'raw', log: a.log }).close(), want)
+            assert.deepEqual(a.of('warn'), [want.message])
+            const b = mkLog()
+            assert.deepEqual(await createSeenStore({ lmdb: { ...lmdb, log: b.log }, keyOf: 'raw', log: a.log }).close(), want)
+            assert.deepEqual([a.lines.length, b.of('warn')], [1, [want.message]])
+            const closed = []
+            const collection = openCollection({ ...base, WOrm: mkW(async () => {}, closed), cl: 'c1' })
+            assert.deepEqual(await createSeenStore({ collection, keyOf: 'raw', log: a.log }).close(), OK)
+            assert.deepEqual([closed, a.lines.length], [[], 1])
+        })
+
+        it('[close:withCollections] 前一個關閉失敗者仍逐一關閉其餘,各記一次;fn 之回傳值與拋錯不受影響', async () => {
+            const L = mkLog()
+            const closed = []
+            const WOrm = mkW((cl) => (cl === 'b' ? undefined : boom(busy())()), closed)
+            const opt = { ...base, WOrm, cls: { x: 'a', y: 'b', z: 'c' }, log: L.log }
+            assert.equal(await withCollections(opt, async () => 'v'), 'v')
+            assert.deepEqual(closed, ['a', 'b', 'c'])
+            assert.deepEqual(L.of('warn'), ['a', 'c'].map((cl) => `集合未能正常關閉（cl=${cl}，Error EBUSY）`))
+            assert.equal((await errOf(() => withCollections(opt, boom(new Error('fn'))))).message, 'fn')
+        })
+    })
+
+    describe('replace 之自檢:多個集合同時進行', function() {
+
+        const PROBE = '__wdp_probe__'
+        //bad 為自檢寫入即失敗之位置(`path|db`),可於其間增減;merge 為是否支援 merge:false。probes、saved 記自檢與業務寫入之位置
+        const mkP = (bad, merge = true) => {
+            const st = { bad: new Set(bad), probes: [], saved: [], busy: 0, maxBusy: 0 }
+            st.W = ({ url, db, cl }) => {
+                const at = `${url}|${db}`
+                if (cl !== PROBE) {
+                    return {
+                        save: async (rs) => {
+                            st.saved.push(at)
+                            return rs.map(() => ({ ok: 1 }))
+                        }
+                    }
+                }
+                st.probes.push(at)
+                st.maxBusy = Math.max(st.maxBusy, ++st.busy)
+                const mem = new Map()
+                return {
+                    save: async (rs) => {
+                        await new Promise((resolve) => setImmediate(resolve))
+                        if (st.bad.has(at)) throw new Error('denied')
+                        for (const r of rs) mem.set(r.id, merge ? r : { ...mem.get(r.id), ...r })
+                        return rs.map(() => ({ ok: 1 }))
+                    },
+                    selectByPk: async (id) => mem.get(id),
+                    del: async () => [],
+                    close: async () => {
+                        st.busy--
+                    },
+                }
+            }
+            //對各位置同時各做一次 replace;回傳依序之結果('ok' 或錯誤)
+            st.go = async (list) => (await Promise.allSettled(list.map((at) => {
+                const [path, db] = at.split('|')
+                return openCollection({ WOrm: st.W, path, db, cl: 'c1' }).replace({ id: 'a' })
+            }))).map((x) => x.reason ?? 'ok')
+            return st
+        }
+        const FAILED = 'replace 無法確認 WOrm 是否支援 merge:false（自檢失敗：denied）；replace 需要 w-orm-lmdb >= 1.0.41，未確認前不寫入'
+        const texts = (rs) => rs.map((x) => (x === 'ok' ? x : `${x.name}:${x.message}`))
+
+        it('[probe:一處失敗] 五個集合同時首次 replace,先自檢者之位置打不開 → 只有同位置者失敗;其餘由自己之位置重做一次後照常寫入,共自檢 2 次', async () => {
+            const st = mkP(['p1|d'])
+            assert.deepEqual(texts(await st.go(['p1|d', 'p2|d', 'p3|d', 'p1|d', 'p4|d'])), [`Error:${FAILED}`, 'ok', 'ok', `Error:${FAILED}`, 'ok'])
+            assert.deepEqual(st.probes, ['p1|d', 'p2|d'])
+            assert.deepEqual(st.saved.sort(), ['p2|d', 'p3|d', 'p4|d'])
+            assert.deepEqual(texts(await st.go(['p1|d'])), ['ok'], '支援與否為建構函數之性質,判定後不再自檢')
+            assert.equal(st.probes.length, 2)
+        })
+
+        it('[probe:全部失敗] 各位置各自檢恰一次(同位置者共用),依序進行而不同時開啟;皆不寫入;排除後下一次重試即成功', async () => {
+            const at = ['p1|d', 'p2|d', 'p3|d']
+            const st = mkP(at)
+            assert.deepEqual(texts(await st.go([...at, ...at])), Array(6).fill(`Error:${FAILED}`))
+            assert.deepEqual([st.probes, st.saved, st.maxBusy], [at, [], 1])
+            st.bad.clear()
+            assert.deepEqual(texts(await st.go(at)), ['ok', 'ok', 'ok'])
+            assert.deepEqual(st.probes, [...at, 'p1|d'])
+        })
+
+        it('[probe:只差 db] path 相同而 db 不同者視為不同位置', async () => {
+            const st = mkP(['p|d1'])
+            assert.deepEqual(texts(await st.go(['p|d1', 'p|d2'])), [`Error:${FAILED}`, 'ok'])
+            assert.deepEqual(st.probes, ['p|d1', 'p|d2'])
+        })
+
+        it('[probe:判定共用] 判定為支援或不支援者,各位置共用同一次自檢(對照)', async () => {
+            const at = ['p1|d', 'p2|d', 'p3|d']
+            const yes = mkP([])
+            assert.deepEqual([texts(await yes.go(at)), yes.probes], [['ok', 'ok', 'ok'], ['p1|d']])
+            const no = mkP([], false)
+            assert.ok((await no.go(at)).every((e) => e instanceof ContractError))
+            assert.deepEqual([no.probes, no.saved], [['p1|d'], []])
+        })
+    })
+
     describe('去重檢測器與 runListFetch:寫入失敗不算重複', function() {
 
         const items = [{ url: 'http://a.com/1' }, { url: 'http://a.com/2' }]

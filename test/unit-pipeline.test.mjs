@@ -5,7 +5,7 @@ import WDataPipeline from '../src/WDataPipeline.mjs'
 let { definePipeline, runPipeline, defineStage, ContractError, PipelineError } = WDataPipeline
 
 //delay
-let delay = (ms) => new Promise((r) => setTimeout(r, ms))
+let delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 
 describe('pipeline', function() {
@@ -95,7 +95,13 @@ describe('pipeline', function() {
                 stages: [
                     { name: 's1', run: () => ({ stop: true, reason: '無新資料' }) },
                     { name: 's2', run: () => 2 },
-                    { name: 'fin', always: true, run: () => { ranAlways = true } },
+                    {
+                        name: 'fin',
+                        always: true,
+                        run: () => {
+                            ranAlways = true
+                        }
+                    },
                 ],
             })
             let r = await runPipeline(p)
@@ -115,7 +121,13 @@ describe('pipeline', function() {
             let p = definePipeline({
                 name: 'p',
                 stages: [
-                    { name: 's1', run: () => { throw new Error('boom') }, onError: 'continue' },
+                    {
+                        name: 's1',
+                        run: () => {
+                            throw new Error('boom')
+                        },
+                        onError: 'continue'
+                    },
                     { name: 's2', run: () => 2 },
                 ],
             })
@@ -130,9 +142,20 @@ describe('pipeline', function() {
             let p = definePipeline({
                 name: 'p',
                 stages: [
-                    { name: 's1', run: () => { throw new Error('boom') } },
+                    {
+                        name: 's1',
+                        run: () => {
+                            throw new Error('boom')
+                        }
+                    },
                     { name: 's2', run: () => 2 },
-                    { name: 'fin', always: true, run: () => { ranAlways = true } },
+                    {
+                        name: 'fin',
+                        always: true,
+                        run: () => {
+                            ranAlways = true
+                        }
+                    },
                 ],
             })
             let r = await runPipeline(p)
@@ -147,8 +170,19 @@ describe('pipeline', function() {
             let p = definePipeline({
                 name: 'p',
                 stages: [
-                    { name: 's1', run: () => { throw new Error('根因') } },
-                    { name: 'fin', always: true, run: () => { throw new Error('收尾也倒') } },
+                    {
+                        name: 's1',
+                        run: () => {
+                            throw new Error('根因')
+                        }
+                    },
+                    {
+                        name: 'fin',
+                        always: true,
+                        run: () => {
+                            throw new Error('收尾也倒')
+                        }
+                    },
                 ],
             })
             let r = await runPipeline(p)
@@ -193,7 +227,12 @@ describe('pipeline', function() {
                 onError: 'continue',
                 stages: [
                     { name: 'c1', run: () => 1 },
-                    { name: 'c2', run: () => { throw new Error('子段倒了') } },
+                    {
+                        name: 'c2',
+                        run: () => {
+                            throw new Error('子段倒了')
+                        }
+                    },
                 ],
             })
             let parent = definePipeline({
@@ -215,7 +254,12 @@ describe('pipeline', function() {
         it('子管道失敗 × 父層預設 abort → 父層失敗', async function() {
             let child = definePipeline({
                 name: 'child',
-                stages: [{ name: 'c1', run: () => { throw new Error('boom') } }],
+                stages: [{
+                    name: 'c1',
+                    run: () => {
+                        throw new Error('boom')
+                    }
+                }],
             })
             let parent = definePipeline({
                 name: 'parent',
@@ -230,7 +274,13 @@ describe('pipeline', function() {
             let child = definePipeline({
                 name: 'child',
                 stages: [
-                    { name: 'c1', run: () => { throw new Error('可容忍') }, onError: 'continue' },
+                    {
+                        name: 'c1',
+                        run: () => {
+                            throw new Error('可容忍')
+                        },
+                        onError: 'continue'
+                    },
                     { name: 'c2', run: () => 2 },
                 ],
             })
@@ -246,7 +296,12 @@ describe('pipeline', function() {
         it('run() 入口於失敗時拋 PipelineError 且完整 report 掛在 e.report', async function() {
             let child = definePipeline({
                 name: 'child',
-                stages: [{ name: 'c1', run: () => { throw new Error('boom') } }],
+                stages: [{
+                    name: 'c1',
+                    run: () => {
+                        throw new Error('boom')
+                    }
+                }],
             })
             await assert.rejects(async () => child.run(), (e) => {
                 assert.ok(e instanceof PipelineError)
@@ -275,7 +330,12 @@ describe('pipeline', function() {
             let seen = null
             let child = definePipeline({
                 name: 'child',
-                stages: [{ name: 'c1', run: (ctx) => { seen = ctx.remainingMs() } }],
+                stages: [{
+                    name: 'c1',
+                    run: (ctx) => {
+                        seen = ctx.remainingMs()
+                    }
+                }],
             })
             let parent = definePipeline({
                 name: 'parent',
@@ -296,7 +356,13 @@ describe('pipeline', function() {
                 stages: [
                     { name: 's1', run: () => delay(50) },
                     { name: 's2', run: () => 2 },
-                    { name: 'fin', always: true, run: () => { ranAlways = true } },
+                    {
+                        name: 'fin',
+                        always: true,
+                        run: () => {
+                            ranAlways = true
+                        }
+                    },
                 ],
             })
             let r = await runPipeline(p)
@@ -314,7 +380,12 @@ describe('pipeline', function() {
             let p = definePipeline({
                 name: 'p',
                 lock: () => ({ ok: false, message: '上一輪還在跑' }),
-                stages: [{ name: 's1', run: () => { ran = true } }],
+                stages: [{
+                    name: 's1',
+                    run: () => {
+                        ran = true
+                    }
+                }],
             })
             let r = await runPipeline(p)
             assert.strictEqual(r.ok, true)
@@ -326,7 +397,9 @@ describe('pipeline', function() {
         it('取鎖本身故障(拋錯): 屬失敗而非正常略過', async function() {
             let p = definePipeline({
                 name: 'p',
-                lock: () => { throw new Error('磁碟故障') },
+                lock: () => {
+                    throw new Error('磁碟故障')
+                },
                 stages: [{ name: 's1', run: () => 1 }],
             })
             let r = await runPipeline(p)
@@ -356,8 +429,15 @@ describe('pipeline', function() {
             let released = false
             let p = definePipeline({
                 name: 'p',
-                lock: () => ({ ok: true, release: () => { released = true } }),
-                onStart: () => { throw new Error('日誌鉤子壞了') },
+                lock: () => ({
+                    ok: true,
+                    release: () => {
+                        released = true
+                    }
+                }),
+                onStart: () => {
+                    throw new Error('日誌鉤子壞了')
+                },
                 stages: [{ name: 's1', run: () => 1 }],
             })
             let r = await runPipeline(p)
@@ -393,7 +473,12 @@ describe('pipeline', function() {
         it('runPipeline 一律回傳 report 不拋(失敗檢查 report.ok)', async function() {
             let p = definePipeline({
                 name: 'p',
-                stages: [{ name: 's1', run: () => { throw new Error('boom') } }],
+                stages: [{
+                    name: 's1',
+                    run: () => {
+                        throw new Error('boom')
+                    }
+                }],
             })
             let r = await runPipeline(p) //不應拋出
             assert.strictEqual(r.ok, false)

@@ -3,7 +3,7 @@ import { charProblem, idProblem } from '../dedup/idProblem.mjs'
 import { keyText } from '../dedup/keyText.mjs'
 import { assertNoPromise } from '../util/listOf.mjs'
 import { isThenable, muteReject } from '../util/muteReject.mjs'
-import { normalizeUrl, unwrapRedirectUrl, isHttpUrl, DEFAULT_UNWRAP_RULES } from '../util/normalizeUrl.mjs'
+import { normalizeUrl, unwrapRedirectUrl, isHttpUrl } from '../util/normalizeUrl.mjs'
 import { readNum } from '../util/numSetting.mjs'
 
 /** 轉字串並修剪；null／undefined → 空字串（下游一律可安全 .slice） */
@@ -70,9 +70,10 @@ function identify(item, raw, identity) {
  * @param {object} [opt.identity]   dedup/identity.mjs 之產出；給了才會算出 item.id
  * @param {object} [opt.source]     來源記錄（帶出 sourceId／sourceName／sourceKind／lang）
  * @param {string} [opt.fetcherId]
- * @param {boolean} [opt.unwrap]    false 則不解轉址（預設解）
- * @param {Array} [opt.unwrapRules]
- * @param {object} [opt.normalizeUrlOpt]
+ * @param {boolean} [opt.unwrap]    false 則不解轉址（預設解）；以原網址查詢者仍會解，兩者之主鍵可能不同
+ * @param {Array} [opt.unwrapRules] 解轉址規則；未給者取 identity 之 keyOpt.unwrapRules，仍無則為 DEFAULT_UNWRAP_RULES
+ * @param {object} [opt.normalizeUrlOpt] normalizeUrl 之設定；未給者取 identity 之 keyOpt.normalizeUrlOpt，仍無則為預設。整包取代，不與 keyOpt 者合併。
+ *   此處與 keyOpt 皆給而不同者，canonicalUrl 依此處，以原網址直接查詢者（seen.has 等）依 keyOpt，會是不同主鍵，兩者須由使用端給同一份
  * @param {number} [opt.maxTextChars] summary／text 之截斷字數（非負整數，數字字串亦收；0、未給或無效者視同未給＝不截斷）
  * @returns {{ok:true, item:object}|{ok:false, reason:string, raw:any}} 判為無效時 reason 為固定詞彙，不含項目內容
  * @throws {TypeError} 文字欄位之值無法轉為文字（如無原型物件、含無原型物件之陣列）時拋出原錯誤；批次處理（normalizeItems）則只將該項列為無效
@@ -104,8 +105,10 @@ function convertItem(raw, opt, src) {
     // 同一篇文章從不同入口（不同查詢關鍵字）進來會被當成兩筆
     let canonicalUrl = ''
     if (url) {
-        const unwrapped = opt.unwrap === false ? url : unwrapRedirectUrl(url, opt.unwrapRules || DEFAULT_UNWRAP_RULES)
-        canonicalUrl = normalizeUrl(unwrapped, opt.normalizeUrlOpt)
+        // 未另給之網址設定逐鍵取自身分之 keyOpt：以原網址查詢者（identity.of）用的是它，兩處不同則查不到自己（規則帳本 R15）
+        const keyOpt = opt.identity?.__keyOpt || {}
+        const unwrapped = opt.unwrap === false ? url : unwrapRedirectUrl(url, opt.unwrapRules || keyOpt.unwrapRules)
+        canonicalUrl = normalizeUrl(unwrapped, opt.normalizeUrlOpt || keyOpt.normalizeUrlOpt)
     }
 
     // 數值選項之判讀集中於 util/numSetting（規則帳本 R9）：給了而無效者視同未給（K3）

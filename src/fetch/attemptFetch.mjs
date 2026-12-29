@@ -4,7 +4,7 @@ import { isTimeoutError } from '../core/errors.mjs'
 
 /**
  * 決定某抓取器之單次時限：抓取器有給 timeoutMs 者以其為準（明給 0＝不設限），未給才用全域值。
- * 兩個 runner 共用，attemptFetch 只收決定好之結果。
+ * runListFetch、runDetailFetch 與自行走抓取流程者共用；attemptFetch 只收決定好之結果。
  *
  * @param {object} fetcher defineFetcher 之產出
  * @param {number} globalTimeoutMs 全域之單次上限（0 代表不設限）
@@ -18,9 +18,9 @@ export function attemptTimeoutOf(fetcher, globalTimeoutMs) {
 /**
  * 單一目標的抓取嘗試：依抓取器宣告之 retries／retryDelayMs 重試；逾時亦算一次失敗並可重試。
  *
- * 【為何獨立成檔】兩個 runner（runListFetch／runDetailFetch）共用同一份嘗試行為，
- * 任何行為修正只需落在一處。內部共用，不進 WDataPipeline.mjs 公開面——
- * 它是 runner 的實作細節，不是呼叫端的積木。
+ * 【何時直接用它】一般用 runListFetch／runDetailFetch 即可，兩者內部即以本函數抓取。
+ * 須自行安排逐項流程者（例如抓取前後另有預約、改狀態或換抓取器之步驟）直接呼叫，
+ * 時限、重試與取消通知即與兩個流程相同，不必自寫；格式檢查另以 normalizeItems／normalizeContent 做。
  *
  * 【取消是合作式的，不是強制的】JS 無法中止已啟動的 Promise：逾時只代表「不再等待」，
  * 抓取工作（尤其子進程）仍會跑到自然結束。本函數每次嘗試建立一個 AbortController，
@@ -34,6 +34,11 @@ export function attemptTimeoutOf(fetcher, globalTimeoutMs) {
  * @param {object} ctx 管道脈絡（原樣轉交）
  * @param {number} timeoutMs 單次嘗試上限（毫秒，0 代表不設限）；照值使用，不看抓取器自身之宣告（由呼叫端以 attemptTimeoutOf 決定）
  * @returns {Promise<*>} 抓取函數的原始回傳值（格式檢查由呼叫端的契約層負責）
+ * @throws {*} 每次嘗試皆失敗時拋出最後一次之錯誤；逾時者以 isTimeoutError 判別
+ * @example
+ * let fetcher = registry.resolve('detail', item, ctx)
+ * let raw = await attemptFetch(fetcher, item, ctx, attemptTimeoutOf(fetcher, 30000))
+ * let r = normalizeContent(raw, { fetcherId: fetcher.id })
  */
 export async function attemptFetch(fetcher, target, ctx, timeoutMs) {
     let last

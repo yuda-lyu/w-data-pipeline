@@ -59,7 +59,7 @@ function thrownResult(item, r) {
  *        ContractError（訊息只列項目之索引與已註冊之抓取器，不含標題與網址；false 則將該項記為失敗並續跑其他項）
  * @param {Function} [opt.onItem]  ((r)=>void)     每項結束時回調（供呼叫端寫回 status／fetchTries）；r 之鍵與值同 results 中該項
  * @returns {Promise<{results:Array, stats:object}>}
- * @throws {ContractError} items 非陣列，或（strictUnhandled 未設為 false 時）有項目無抓取器可處理時拋出
+ * @throws {ContractError} items 非陣列，或（strictUnhandled 未設為 false 時）有項目無抓取器可處理時拋出，皆於開工前（陣列之空位視為 undefined 之項目）
  */
 export async function runDetailFetch(opt = {}) {
     if (opt === null) opt = {} // null 視同未給(規格 V4;原洩內部 TypeError)
@@ -73,7 +73,7 @@ export async function runDetailFetch(opt = {}) {
     // 抓取器解析前置：設定錯誤（kind 沒對到、指名不存在）不進 mapLimit，
     // 於開工前整批 fail loud——理由同 runListFetch（攤平會讓 strictUnhandled 名不符實）
     const resolved = muteOnThrow(items, () => {
-        const rs = items.map((item) => ({ item, fetcher: registry.resolve('detail', item, ctx) }))
+        const rs = Array.from(items, (item) => ({ item, fetcher: registry.resolve('detail', item, ctx) })) // 不用 map：理由同 runListFetch
         const at = rs.flatMap((x, i) => (x.fetcher ? [] : [i]))
         if (at.length && opt.strictUnhandled !== false) {
             // 只列索引，不列標題／網址：那是資料，不進錯誤訊息（V20）

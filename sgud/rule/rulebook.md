@@ -10,7 +10,7 @@
 |---|---|---|
 | `rulebook.md`(本檔) | 總說明、集合層之寫入與 find、破壞性變更紀錄 | R1～R4、〈破壞性變更紀錄〉 |
 | `rulebook_runner.md` | 執行鎖、截止、預算、`HELD` 登記表、相依邊界、逾時未落定、階段政策、日誌檔名 | R5～R7、R13、R14、R18 |
-| `rulebook_input.md` | 傳給 wsemi 之值、數值設定、查表之鍵、無效參數訊息(含路徑之純空白)、布林、鍵之轉換(含兩側同鍵、`normalizeUrl` 之規則)、清單參數、外來錯誤、選項是否給了、設定只讀一次 | R8～R12、R15～R17、R19、R20 |
+| `rulebook_input.md` | 傳給 wsemi 之值、數值設定、查表之鍵、無效參數訊息(含路徑之純空白)、布林、鍵之轉換(含兩側同鍵、網址設定、`normalizeUrl` 之規則)、清單參數(含稀疏陣列之洞)、外來錯誤、選項是否給了、設定只讀一次、清單抓取之契約層與檢測層 | R8～R12、R15～R17、R19～R21 |
 
 ## R1 集合層寫入必檢查逐筆結果(fail-closed)
 
@@ -33,7 +33,7 @@
 | `del` → `wo.del` | 已檢查逐筆結果,`ok:0` 拋錯;`nDeleted` 只認 1(回 `true`)與 0(回 `false`),其餘拋「無從判定」 | 已套(`nDeleted` 之檢查 2026-12-24) |
 | `insertNew` → `wo.insert(…,{returnList:true})` | 逐筆檢查 `ok` 與 `nInserted`,形狀不合或任一筆失敗即拋 | 已套(2026-12-24;w-orm-lmdb 之 insert 錯誤皆整批 reject、逐筆恆 ok:1,此檢查防的是他後端與不支援 `returnList` 之版本) |
 | `count` → `wo.select` | 非陣列即拋「讀取結果無從判定」,不回 0 | 已套(2026-12-24) |
-| `close` → `wo.close` | 吞錯 | 刻意不套(註解已述「關閉失敗不影響已寫入資料」) |
+| `close` → `wo.close` | 不拋錯(常寫在 `finally`);失敗者回 `{ ok:false, message }` 並記一則 warn(有給 `opt.log` 者),成功者回 `{ ok:true, message:'' }`。訊息只有集合名與錯誤類別、代碼,不含原訊息(常有資料夾路徑)。`withCollections` 轉交 `log`;`createSeenStore` 自行開啟者以 `opt.lmdb.log`、未給則 `opt.log`,其 `close` 回傳集合之結果,外部傳入者不代關而回 `ok:true` | 已套(2026-12-29;原為吞錯而沒有紀錄) |
 | `probeMergeFalse` → `pw.save`(種入/覆寫) | 已以 `assertSaved` 檢查,失敗視為自檢未完成(拋錯、不快取) | 已套 |
 | `probeMergeFalse` → `pw.del`/`pw.close`(清理) | 吞錯 | 刻意不套(殘留只在保留集合 `__wdp_probe__`,不影響業務集合,下次自檢用新 id;不因清理失敗推翻已得判定;不遮蔽主錯誤) |
 
@@ -54,6 +54,8 @@
 ## R3 `replace` 須在確認 WOrm 支援 `merge:false` 後才寫入(不得靜默降級)
 
 **規則**:`merge:false` 為 w-orm-lmdb >= 1.0.41 之選項.WOrm 由呼叫端傳入,若為舊版或他後端,選項會被忽略而依預設之 `save` 合併,舊鍵殘留且無任何錯誤.故 `replace` 在對真實集合寫入**之前**,須對該 WOrm 建構函數做一次性自檢(同 path/db 之隔離探針集合,不碰真實集合之任何記錄):先存 `{id,keep,drop,arr:[1,2,3],nest:{a:1,b:1}}`,再以 `{merge:false}` 存 `{id,keep,arr:[9],nest:{a:2}}`,讀回須恰為後者(頂層刪鍵、陣列整筆替換、巢狀物件刪鍵三者皆驗),否則判為不支援.不支援者拋 `ContractError`,訊息含「w-orm-lmdb >= 1.0.41」,真實集合不被改動.判定結果以 WOrm 建構函數為鍵快取(WeakMap).**判定分兩種**:讀回記錄存在且 id 相符而內容不符 → 確定不支援(終態、快取);查無探針記錄或 id 不符、種入/覆寫 `ok` 非 1、探針實例建不起來 → 無法判定(一般 `Error`、不快取、下次重試).`__wdp_probe__` 為保留 cl 名,`openCollection` 拒收.
+
+**判定可共用,自檢之失敗不可(2026-12-29)**:「支援」「不支援」是建構函數之性質,各集合共用;自檢未完成(打不開、讀不回)是該處 `path`／`db` 之問題。同時進行之其他集合等到他處之失敗者,改以自己之位置重做(`assertMergeFalse` 之迴圈),同位置者共用該次失敗而拋錯。why:原共用進行中之 Promise,一個打不開之資料夾會使同時 `replace` 之健康集合全部寫不進。上限:任一時刻至多一個自檢,同一批呼叫之自檢次數不逾相異之位置數。測試:`unit-collection-write` 之 `[probe:一處失敗]`(五個集合)、`[probe:全部失敗]`、`[probe:只差 db]`、`[probe:判定共用]`。
 
 **前提(已文件化,不在支援範圍者)**:支援度視為 WOrm 建構函數之性質,對任何 cl/path/db 一致;會依 cl/path/db 分派到不同後端或版本之工廠,探針結果不能代表業務集合(外審 sol 以此提出,屬設計前提而非可由程式補救;改法需要適配器提供能力宣告或對目標實例原子 replace 原語).
 
@@ -77,6 +79,12 @@
 
 ## 破壞性變更紀錄
 
+- **2026-12-29(晚於 1.0.95;改前、改後與使用端作法逐條列於 README〈Breaking changes〉;未給 `keyOpt` 者主鍵逐字不變)**:
+  - **網址設定**(R15):`keyOpt` 之 `normalizeUrlOpt`、`unwrapRules` 而契約層未另給者,入庫之主鍵由依預設改為依 `keyOpt`;既有資料庫之舊記錄以新主鍵對不上,會再入庫一次。`unwrapRules` 給 `null` 等空值者由不解轉址改為用預設規則。
+  - **清單抓取**(R21):`opt.identity` 與 `opt.seen.identity` 不是同一物件者由照常執行改為開工前拋 `ContractError`;檢測層判為無效者併入 `invalid` 與 `stats.invalid`(原不在任何一欄);抓取器之 `contract` 之 `undefined`、`null` 由蓋掉全域值改為視為未給。
+  - **稀疏陣列之洞**(R16):由內部 `TypeError`(`dropParams` 為略過)改為視同 `undefined`。
+  - **集合層**(R1、R3):`close()` 由無回傳改為回 `{ ok, message }`;`replace` 之自檢失敗只影響同一 `path`、`db` 者。
+  - **執行鎖**(R6):清除殘留之步驟由最多重試 12 次改為 3 次,接管之條件不變。
 - **2026-12-28(晚於 1.0.94;改前、改後與使用端作法逐條列於 README〈Breaking changes〉;`normalizeItem(s)`、`normalizeUrl` 之輸出不變)**:
   - **查詢側之主鍵**(R15):未經 `normalizeItem` 之原始項目直接交給 `has`／`peek`／`admit`／`mark`／`idOf` 者,`key` 為 `0`、`-0`、`0n` 時由「略過而取網址,或沒有鍵」改為 `'0'`;`key`、`canonicalUrl` 為純空白時由「沒有鍵」改為取下一順位。因此曾以此種原始項目直接 `admit`／`mark`(主鍵由網址算得)之既有記錄,同一原始項目不再對得上。
   - **選項**(R19):`defineFetcher` 之 `role` 為空字串、`false`、`0`、`NaN` 者由靜默成為 `'list'` 改為拋 `ContractError`;`createRunLogger` 之 `echo` 為 `null`、`0`、空字串、`NaN` 者由關閉改為開啟。

@@ -19,7 +19,7 @@ export function createFetcherRegistry(fetchers) {
     if (!Array.isArray(fetchers) || fetchers.length === 0) {
         throw new ContractError('抓取器清單必須是非空陣列')
     }
-    const list = fetchers.map((f) => (f && f.__kind === 'fetcher' ? f : defineFetcher(f)))
+    const list = Array.from(fetchers, (f) => (f && f.__kind === 'fetcher' ? f : defineFetcher(f))) // 不用 map：它略過稀疏陣列之洞，之後才拋內部錯誤
 
     const byId = new Map()
     for (const f of list) {

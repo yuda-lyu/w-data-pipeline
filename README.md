@@ -36,6 +36,8 @@ A pipeline framework for data fetching, deduplication and staged processing.
 | WDataPipeline.createFetcherRegistry | fetchers | 建立抓取器登錄簿。 |
 | WDataPipeline.runListFetch | opt, opt.sources, opt.registry, [opt.seen], [opt.ctx], [opt.log], [opt.concurrency], [opt.timeoutMs], [opt.contract], [opt.identity], [opt.filter], [opt.toRecord], [opt.strictUnhandled], [opt.onSource] | 輪抓多個來源：解析抓取器 → 執行 → 檢查格式 → 已抓過的擋掉。 |
 | WDataPipeline.runDetailFetch | opt, opt.items, opt.registry, [opt.ctx], [opt.log], [opt.concurrency], [opt.timeoutMs], [opt.minTextChars], [opt.strictUnhandled], [opt.onItem] | 逐項補抓內文（第二層抓取：項目 → 正文）。 |
+| WDataPipeline.attemptFetch | fetcher, target, ctx, timeoutMs | 單一目標的抓取嘗試：依抓取器宣告之 retries／retryDelayMs 重試；逾時亦算一次失敗並可重試。 |
+| WDataPipeline.attemptTimeoutOf | fetcher, globalTimeoutMs | 決定某抓取器之單次時限：抓取器有給 timeoutMs 者以其為準（明給 0＝不設限），未給才用全域值。 |
 | WDataPipeline.normalizeItem | raw, [opt], [opt.identity], [opt.source], [opt.fetcherId], [opt.unwrap], [opt.unwrapRules], [opt.normalizeUrlOpt], [opt.maxTextChars] | 正規化單一原始項目（抓取器回傳資料的格式約定與檢查）。 |
 | WDataPipeline.normalizeItems | rawItems, [opt] | 正規化一批原始項目：逐項檢查 → 批內去重 → 上限截斷。 |
 | WDataPipeline.normalizeContent | raw, [opt] | 正規化「補抓內文」抓取器的回傳值。 |
@@ -260,6 +262,23 @@ console.log(report.stages[1].result)
 // => [ '文章A', '文章B' ]
 ```
 
+抓取一般用 `runListFetch`、`runDetailFetch`.須自行安排逐項流程者(例如抓取前後另有預約、改狀態或換抓取器之步驟)直接用 `attemptFetch`,時限、重試與逾時之 `signal` 通知與兩個流程相同;回傳值須自行以 `normalizeItems` 或 `normalizeContent` 檢查:
+
+```alias
+import WDataPipeline from 'w-data-pipeline'
+
+let { defineFetcher, attemptFetch, attemptTimeoutOf, normalizeContent } = WDataPipeline
+
+let fetcher = defineFetcher({ id: 'sim-detail', role: 'detail', kinds: ['sim'], retries: 1, fetch: async (item) => ({ ok: true, text: `${item.title}之內文` }) })
+let item = { url: 'https://example.com/post/a', title: '文章A' }
+
+//attemptTimeoutOf: 抓取器有給 timeoutMs 者用其值, 未給才用第二參數(毫秒)
+let raw = await attemptFetch(fetcher, item, {}, attemptTimeoutOf(fetcher, 30000))
+let r = normalizeContent(raw, { fetcherId: fetcher.id })
+console.log(r.ok, r.text)
+// => true 文章A之內文
+```
+
 ## 階段之條件、取消與逾時
 ```alias
 let pl = definePipeline({
@@ -313,14 +332,18 @@ console.log(report.unsettled)
 - **定義期欄位**（`defineFetcher`、`defineStage`、`definePipeline` 之 `timeoutMs`、`retries`、`retryDelayMs`、`deadlineMs`）給了而無效，立即拋 `ContractError`，訊息為 `invalid <名稱>: must be <種類描述>`（不含傳入之值）。
 - **執行期選項**（`runListFetch`／`runDetailFetch`／`mapLimit`／`createContext`／`normalizeItem(s)`／`normalizeContent`／`deadlineMsOf`／`reserveOf` 之選項）給了而無效，視同未給、用預設，於開工前判一次，不拋錯。`acquireLock`、`inspectLock` 例外：`staleMs` 決定何時接管他人之鎖，故其 `opt` 與 `staleMs` 給了而無效即拋錯。
 - 抓取器之 `timeoutMs` 明給 `0` 為不設限，不套用 `runListFetch`／`runDetailFetch` 之 `timeoutMs`；未給者才套用。
-- 清單參數（`runListFetch` 之 `sources`、`runDetailFetch` 之 `items`、`mapLimit` 之 `items`、集合層 `insertNew` 與去重檢測器 `admit`、`peek` 之 `items`）未給視為空清單，給了而非陣列（例如漏寫 `await` 而傳入 Promise）即拋 `ContractError`；`insertNew`、`admit`、`peek` 之元素與 `toRecord` 之回傳須為物件，不合者同樣拋錯，一筆都不寫。`filter` 回傳之陣列，其元素亦須為物件（類別實例可；`null`、字串、陣列、`Map`、`URL` 實例、Promise 皆不可），不合者該來源記為失敗（`reason: 'throw'`），其他來源不受影響。
+- 清單參數（`runListFetch` 之 `sources`、`runDetailFetch` 之 `items`、`mapLimit` 之 `items`、集合層 `insertNew` 與去重檢測器 `admit`、`peek` 之 `items`）未給視為空清單，給了而非陣列（例如漏寫 `await` 而傳入 Promise）即拋 `ContractError`；`insertNew`、`admit`、`peek` 之元素與 `toRecord` 之回傳須為物件，不合者同樣拋錯，一筆都不寫。`filter` 回傳之陣列，其元素亦須為物件（類別實例可；`null`、字串、陣列、`Map`、`URL` 實例、Promise 皆不可），不合者該來源記為失敗（`reason: 'throw'`），其他來源不受影響。陣列之空位（如 `[a, , b]`）視為該位置給了 `undefined`：`sources`、`items` 依 `strictUnhandled` 於開工前拋錯或記為失敗，`definePipeline` 之 `stages`、`createFetcherRegistry` 之清單與 `dropParams` 拋 `ContractError`。
+- `runListFetch` 每一個成功之來源，`items`（通過格式檢查與批內去重者）之數恰為 `filtered`、`dupCount`、`fresh` 之數與去重檢測器判為無效者之和。`invalid` 與 `stats.invalid` 含兩種：抓取器回傳而不符格式者（列在前），以及去重檢測器無法識別或主鍵無法入庫者（列在後，例如 `filter` 清掉了 `key` 與 `url`）；同一批只印一次警告。`maxItems` 截去之項目不計入任何一欄。
+- 抓取器之 `contract`（`maxItems`、`maxTextChars`、`unwrap`、`unwrapRules`、`normalizeUrlOpt`、`minTextChars`）逐鍵優先於 `runListFetch` 之 `contract` 與 `runDetailFetch` 之 `minTextChars`；其值為 `undefined`、`null` 者視為未給，`0` 與 `false` 是有給。`normalizeUrlOpt` 為整包取代，不與另一份逐鍵合併。
 - 抓取器回傳之陣列，只有元素為 Promise（有可呼叫之 `then`；例如非同步之 `map` 漏了 `Promise.all`）時該來源記為失敗（`reason: 'throw'`）；其他不是物件之元素逐項判讀，`null`、字串、陣列等列入該來源之 `invalid`，其餘項目照收。內文抓取器回傳之 `links` 有元素為 Promise 者，該篇為 `ok: false`、`reason: 'bad-return'`。
-- 漏寫 `await` 或 `Promise.all` 而遭拒收之 Promise，其後失敗者不會另外成為未處理之拒絕而結束行程。涵蓋：上列清單參數本身；`sources`、`items` 與抓取器、`filter` 回傳之陣列之元素（`mapLimit` 之元素一律照常交給工作函數，不在內）；內文抓取器回傳之 `links` 之元素；`match`、`toRecord`、`keyOf`、`identityOf` 之回傳（後兩者回傳陣列者，含其元素）；`reserveMsOf` 所收函數與 `createLogger` 之 `clock.stamp8()` 之回傳；`mark` 之兩個參數；`patch` 之 `id` 與 `fields`；`replace` 之記錄；`get`、`del` 之 `id`。不涵蓋：記錄內個別欄位之值（如項目之 `title`、來源之 `name`、抓取結果之 `text`，以及 `links` 本身即為 Promise 者）；設定期之參數（`createFetcherRegistry` 之抓取器清單、`definePipeline` 之 `stages`、`createIdentity` 之 `keyOf` 等）；直接把 Promise 當單一參數傳給純函數者（`has`、`normalizeItem`、`normalizeContent`、`normalizeUrl` 等）；抓取器逾時之後才回來之結果。
+- 漏寫 `await` 或 `Promise.all` 而遭拒收之 Promise，其後失敗者不會另外成為未處理之拒絕而結束行程。涵蓋：上列清單參數本身；與 `seen` 一併給 `runListFetch` 之 `identity`；`sources`、`items` 與抓取器、`filter` 回傳之陣列之元素（`mapLimit` 之元素一律照常交給工作函數，不在內）；內文抓取器回傳之 `links` 之元素；`match`、`toRecord`、`keyOf`、`identityOf` 之回傳（後兩者回傳陣列者，含其元素）；`reserveMsOf` 所收函數與 `createLogger` 之 `clock.stamp8()` 之回傳；`mark` 之兩個參數；`patch` 之 `id` 與 `fields`；`replace` 之記錄；`get`、`del` 之 `id`。不涵蓋：記錄內個別欄位之值（如項目之 `title`、來源之 `name`、抓取結果之 `text`，以及 `links` 本身即為 Promise 者）；設定期之參數（`createFetcherRegistry` 之抓取器清單、`definePipeline` 之 `stages`、`createIdentity` 之 `keyOf` 等）；直接把 Promise 當單一參數傳給純函數者（`has`、`normalizeItem`、`normalizeContent`、`normalizeUrl` 等）；抓取器逾時之後才回來之結果。
 - 主鍵策略 `keyOf` 只認 `'raw'`、`'asis'`、`'normalized'`、`'unwrapped'` 或自訂函數；其餘（含 `'toString'`、`'constructor'`、`'__proto__'` 等繼承名稱，以及非字串）一律拋 `ContractError`，訊息列出可用策略名，不回顯所給之值。四種策略對同一輸入算出之主鍵與先前版本逐字相同。
 - 自訂之 `keyOf` 須同步回傳字串或有限數字（以其文字為主鍵）；回傳 `undefined`、`null`、`false` 或空字串者，該筆視為沒有主鍵而列入 `invalid`。回傳其他值（Promise、物件、陣列、`true`、函數、`NaN`、`Infinity`）是函數寫錯，不是資料之問題，拋 `ContractError`：`invalid return value of keyOf: must be a string or a finite number`；於 `runListFetch` 內為該來源失敗（`reason: 'throw'`）。自訂之 `identityOf` 同此規則（訊息為 `invalid return value of identityOf: …`），另收只含一個字串或數字之陣列；某一筆沒有自然鍵時回傳空字串、`undefined`、`null` 或 `false` 皆可，故 `(it) => typeof it.extra?.guid === 'string' && it.extra.guid` 之寫法可用。經 `runListFetch`、`normalizeItems` 時，`identityOf` 收到的是正規化後之項目，只有 `key`、`url`、`title`、`extra` 等欄位；抓取器之自訂欄位須放進 `extra`，直接寫 `it.guid` 取不到值，每一筆都會視為沒有主鍵。
 - 主鍵與自然鍵只收字串與數字（含 BigInt），以及只含一個字串或數字之陣列（取其元素；XML 解析器常把每個欄位包成陣列），`url` 為陣列者同此規則。物件（如 `{ '#text': 'g1' }`）、布林、`Date`、空陣列、多元素陣列與元素為其他型別之陣列視為沒有 `key`，改以網址識別；兩者皆無者為無效項目。請先取出文字再放進 `key`。`key` 為 `0` 者是有效之鍵 `'0'`，純空白者視為沒有；未經 `normalizeItem` 之原始項目直接交給去重檢測器（`has`、`peek`、`admit`、`mark`）者，此判定相同，與入庫時之主鍵一致。
 - 單一項目不合格不影響同一來源之其餘項目：主鍵無法入庫者（超過 1000 bytes、含 NUL 或不成對之代理字元）列入 `invalid` 並附原因，雜湊類策略因自然鍵含不成對之代理字元而算不出主鍵者原因相同；欄位之值無法轉為文字者（例如部分 XML 解析器產出之無原型物件）亦只有該項列入 `invalid`，原因為「項目欄位無法轉為文字」（單獨呼叫 `normalizeItem` 則拋原錯誤）；來源記錄本身之 `id`、`name`、`kind`、`lang` 無法轉為文字者屬來源設定寫錯，該來源記為失敗並帶原因；例外：來源或項目之 `fetcher`，以及須用來找抓取器之 `kind`，無法轉為文字者於開工前即整輪拋錯；`runListFetch`、`runDetailFetch` 之日誌標籤遇無法轉為文字之欄位時改用下一個欄位或固定字樣，不影響結果；`normalizeItem`（`runListFetch` 對每一項皆用它）之文字欄位含不成對之代理字元者（emoji 被從中切斷所致）換成 U+FFFD 而照收，`maxTextChars` 亦不從 emoji 中間截斷，故長度可能比上限少 1。`extra`、`toRecord` 所加之欄位，以及直接交給 `admit` 之記錄不轉換，須自行確保可入庫。直接呼叫集合層之函數者，主鍵無法入庫時拋 `ContractError`。
 - `normalizeUrl` 剝除之查詢參數由 `dropParams`（正規式，或正規式之陣列）決定，任一命中參數名即剝除，空陣列為不剝除，給了而非正規式即拋 `ContractError`。**預設樣式以前綴比對**（`utm_`、`fbclid`、`gclid`、`ref`、`source`），故 `refid`、`reference`、`sourceId` 等也會被剝除，只差這些參數之網址會得到同一個主鍵；須保留者自給 `dropParams`，去重檢測器經 `keyOpt.normalizeUrlOpt.dropParams` 傳入。預設樣式不會更動，以免既有資料庫之主鍵改變。
+- 算主鍵所用之網址設定（`normalizeUrlOpt`、`unwrapRules`）寫在 `createSeenStore` 或 `createIdentity` 之 `keyOpt` 一處即可：`normalizeItem`、`normalizeItems` 之選項與 `runListFetch` 之 `contract`（含抓取器之 `contract`）未給之鍵，逐鍵取自身分定義之 `keyOpt`，兩處皆未給才用預設，故入庫之項目以原網址查詢（`seen.has(url)`）查得到。兩處皆給而內容不同，或 `contract` 給 `unwrap: false` 者，入庫項目之 `canonicalUrl` 依 `contract`，以原網址查詢者依 `keyOpt`，會是不同之主鍵，須由使用端給同一份。`runDetailFetch` 不算主鍵，與此無關。
+- `runListFetch` 之 `identity` 只在沒有 `seen` 時須給；兩者皆給者，`identity` 須為 `seen.identity` 本身（同一物件），否則於開工前拋 `ContractError`：批內去重與入庫去重若用不同之身分定義，擋掉的不是同一批。
 - `normalizeUrl` 去結尾斜線時看整串網址，不看路徑：去 hash 與追蹤參數之後，整串以 `/` 結尾且路徑不是 `/` 者去掉一個。故 `/a/` 得 `/a`；`/a/?id=1` 不變，與 `/a?id=1` 為不同之主鍵；`/s?next=/foo/` 得 `/s?next=/foo`，去掉的是參數值結尾之 `/`。此規則同樣不會更動。結果只作識別，可能與原網址指到不同頁面，抓取一律用項目之 `url`（抓取器收到的即為原網址），不用 `canonicalUrl`。
 - 無效參數之錯誤訊息為英文 `invalid <名稱>: must be <種類描述>`，不含傳入之路徑、網址或資料內容；僅「鎖與日誌之既有訊息字面」（見〈執行鎖之預設實作〉與〈日誌之預設實作〉）維持不變。
 
@@ -331,9 +354,11 @@ When a write rejects as a whole, the storage layer may already have written some
 
 `patch(id, fields)` passes the given fields to `save`. Each given field replaces the stored field as a whole, whatever it holds (a scalar, an array or an object); fields that are not given, or given as `undefined`, stay. To change one key of an object field, read the record with `get` and give the whole field, for example `patch(id, { conf: { ...rec.conf, size: 14 } })`. This is what `save` of the injected ORM does: up to w-orm-lmdb 1.0.124, a given object or array was merged into the stored one instead.
 
-`replace` additionally requires **w-orm-lmdb >= 1.0.41**: it overwrites the whole record in one write transaction with `save(data, { merge: false })`. Older versions and other backends ignore that option and silently keep the keys that the new record does not give, which would leave stale keys behind. So the first `replace` per WOrm constructor runs a one-time self-check on an isolated probe collection `__wdp_probe__` under the same `path` and `db` (the probe record is removed on a best-effort basis and an empty folder remains there; no record of your collection is touched). If the supplied WOrm does not honor `merge: false` (top-level keys, arrays and nested objects are all checked), `replace` throws a `ContractError` mentioning `w-orm-lmdb >= 1.0.41` before writing anything. If the self-check itself cannot finish (for example the probe collection cannot be opened or read back), `replace` throws a plain `Error` and the next call tries again. `patch`, `del` and `insertNew` do not need `merge: false`. Because of that probe collection, `__wdp_probe__` is a reserved `cl` name and `openCollection` rejects it.
+`replace` additionally requires **w-orm-lmdb >= 1.0.41**: it overwrites the whole record in one write transaction with `save(data, { merge: false })`. Older versions and other backends ignore that option and silently keep the keys that the new record does not give, which would leave stale keys behind. So the first `replace` per WOrm constructor runs a one-time self-check on an isolated probe collection `__wdp_probe__` under the same `path` and `db` (the probe record is removed on a best-effort basis and an empty folder remains there; no record of your collection is touched). If the supplied WOrm does not honor `merge: false` (top-level keys, arrays and nested objects are all checked), `replace` throws a `ContractError` mentioning `w-orm-lmdb >= 1.0.41` before writing anything. If the self-check itself cannot finish (for example the probe collection cannot be opened or read back), `replace` throws a plain `Error` and the next call tries again. A self-check that cannot finish only concerns the `path` and `db` it ran on: when several collections call `replace` at the same time, those at another `path` or `db` run their own check instead of failing with it. `patch`, `del` and `insertNew` do not need `merge: false`. Because of that probe collection, `__wdp_probe__` is a reserved `cl` name and `openCollection` rejects it.
 
 The self-check assumes that support for `merge: false` is a property of the WOrm constructor, the same for every `cl`, `path` and `db`. A factory that routes to different backends or versions depending on those arguments is not supported.
+
+`close()` of a collection never rejects, because it is often called in a `finally` block. It resolves to `{ ok: true, message: '' }`, or to `{ ok: false, message }` when the storage layer could not close; the message gives the `cl` and the kind of error, without the folder path. Pass `log` to `openCollection`, `withCollections` or `createSeenStore` to have that message logged as a warning as well. `close()` of a seen store returns the same result for the collection that it opened itself, and `{ ok: true, message: '' }` for a collection that was given to it, which it does not close.
 
 ## 預設實作（可選）
 `definePipeline` 對執行鎖（`spec.lock`）、截止（`spec.deadlineMs`）與日誌（`spec.log`）只約定介面，外部仍可注入自有實作；套件另提供下列**可選之預設實作**（自執行殼移入，行為與契約不變），不用也不影響既有行為。皆可由主入口物件取得，或自深層路徑具名匯入（兩者為同一份實作）：
@@ -367,8 +392,8 @@ if (report.lockSkipped) {
 }
 ```
 
-- **取得與釋放**：以 `'wx'`（`O_CREAT|O_EXCL`）原子建立鎖檔；已存在時以 `inspectLock` 判定，可接管者（`corrupt`／`dead`／`stale`）刪除後再建立一次，判定當下已無鎖檔（`none`）者不刪檔而直接再建立一次（至多兩回合，不迴圈；兩個行程同時接管同一把殘留或陳舊之鎖時可能都取得，見已知限制②）；父目錄不存在自動建立。鎖檔被其他程式短暫占用而建不出來、讀不到，或刪不掉可接管之鎖檔時，每一步皆同步重試數次（各合計不逾 100 毫秒）；重試刪除之前重新判定，不會刪到等待期間他行程新建之鎖。建立後寫不進內容（如磁碟已滿）者拋出原系統錯誤，並清除本次所建之鎖檔（核對路徑上仍是同一檔才刪），下一次取鎖不會被它擋住。`file` 為空字串、純空白、含純空白之段或含 NUL 者拋「需要 file」之錯誤。
-- **`release()`**：只在鎖檔 nonce 仍為自己時才刪檔，被接管後晚到的 `release` 不會刪掉接管者的鎖。回傳 `{ ok, message }` 而不拋錯：已刪除、鎖檔已不存在或已非自己之鎖者 `ok` 為 `true`；被占用者同步重試數次（合計不逾 250 毫秒）仍刪不掉，或遇其他系統錯誤者 `ok` 為 `false`，`message` 為「鎖檔未能刪除（系統錯誤碼 X，&lt;file&gt;）」，此時占用解除後本行程可接管該殘留之鎖，他行程則須等本行程結束或逾 `staleMs`。重複呼叫者第 2 次起不動檔案。`definePipeline` 收到 `ok: false` 或 `release` 拋錯時記 warn「釋放執行鎖失敗」，不影響該輪之結果；自訂鎖之 `release` 不回傳者視為成功。
+- **取得與釋放**：以 `'wx'`（`O_CREAT|O_EXCL`）原子建立鎖檔；已存在時以 `inspectLock` 判定，可接管者（`corrupt`／`dead`／`stale`）刪除後再建立一次，判定當下已無鎖檔（`none`）者不刪檔而直接再建立一次（至多兩回合，不迴圈；兩個行程同時接管同一把殘留或陳舊之鎖時可能都取得，見已知限制②）；父目錄不存在自動建立。鎖檔被其他程式短暫占用而建不出來、讀不到，或刪不掉可接管之鎖檔時，每一步皆同步重試至多 3 次、每次等 25 毫秒（清除殘留之重新判定與刪除合為一步，共用這 3 次）；一次取鎖至多四步，每步皆失敗到底時要求之等待合計 300 毫秒，其間本行程不處理其他事；重試刪除之前重新判定，不會刪到等待期間他行程新建之鎖。建立後寫不進內容（如磁碟已滿）者拋出原系統錯誤，並清除本次所建之鎖檔（核對路徑上仍是同一檔才刪），下一次取鎖不會被它擋住。`file` 為空字串、純空白、含純空白之段或含 NUL 者拋「需要 file」之錯誤。
+- **`release()`**：只在鎖檔 nonce 仍為自己時才刪檔，被接管後晚到的 `release` 不會刪掉接管者的鎖。回傳 `{ ok, message }` 而不拋錯：已刪除、鎖檔已不存在或已非自己之鎖者 `ok` 為 `true`；被占用者同步重試至多 5 次、每次等 40 毫秒仍刪不掉，或遇其他系統錯誤者 `ok` 為 `false`，`message` 為「鎖檔未能刪除（系統錯誤碼 X，&lt;file&gt;）」，此時占用解除後本行程可接管該殘留之鎖，他行程則須等本行程結束或逾 `staleMs`。重複呼叫者第 2 次起不動檔案。`definePipeline` 收到 `ok: false` 或 `release` 拋錯時記 warn「釋放執行鎖失敗」，不影響該輪之結果；自訂鎖之 `release` 不回傳者視為成功。
 - **陳舊期限由持鎖者宣告**：鎖檔記 `{ pid, at, staleMs, nonce }`，他人判定一律以持鎖者宣告之 `staleMs` 為準（長時執行宣告數百分鐘、每小時輪次宣告 65 分共用一把鎖時，輪次不會於 65 分後接管仍在跑的長時執行）；鎖檔無宣告值或宣告值不合理（非正整數、逾 7 天）時退回取鎖者之 `opt.staleMs`；`opt.staleMs` 須為正整數毫秒（數字字串亦收），未給取 3600000，給了而無效（`Infinity`、`'0x10'`、小數、逾 4294967295 等）即拋 `invalid opt.staleMs: must be a positive integer (milliseconds)`，`opt` 不是一般物件則拋 `invalid opt: must be a readable object`，皆不動鎖檔。持鎖行程是否存活以 wsemi `isPidAlive` 判定（只有 `ESRCH` 判死，無法判定者視為存活，不搶鎖）。
 - **同一行程也互斥**：同一行程內第二次取同一把鎖回 `ok:false`，訊息為「本行程已持有此鎖（&lt;file&gt;）：同一行程內不可重複取得」，不看鎖檔是否還在：逾期而被他行程接管並釋放後，原取得者之工作可能仍在執行，故未呼叫 `release` 之前仍不可再取得；此時人工刪除鎖檔無效，須重啟該行程；鎖檔 pid 為本行程但 nonce 不在行程內登記表者視為前一個同 pid 行程之殘留（可接管）。登記表為**模組級單一份**，故同一行程內取用同一把鎖者須用同一份本模組（主入口與深層路徑匯入者即為同一份；兩份實作各有自己的登記表，混用會互判殘留而接管）。
 - **`inspectLock(file, { staleMs })`**（唯讀，不取得、不修改）：回 `{ state, pid, at, ageMs, staleMs, staleMsFrom:'holder'|'caller', alive, clockSkew, self }`，`state` 為 `none`（無鎖檔）、`corrupt`（壞檔或逾 2 秒寬限仍空）、`dead`（持鎖行程不存在，或為本行程 pid 之前世殘留）、`stale`（行程存活但逾陳舊期限）、`held`（行程存活且未逾期，含建立中之空檔；鎖檔在而重試後仍讀不到者亦為 `held`，`pid`、`at` 為 `null`，另帶系統錯誤碼 `readError`）、`self`（本行程現持有）。時鐘回撥（鎖時刻在未來）時 `ageMs` 以 0 計並標 `clockSkew`。
@@ -422,6 +447,21 @@ let pl = definePipeline({ name: '抓取彙整', stages: [ /* ... */ ], log: lg }
 - **兩套方法名**：`log`／`logWarn`／`logError` 與 `info`／`warn`／`error`（同一函數）；`withTag(tag)` 回帶前綴之子記錄器（六個方法），前綴一致才能事後以 grep 逐步驟抽取。
 
 ## Breaking changes
+URL settings of keys, items that the seen store cannot identify, and holes in arrays. Applies to the release after 1.0.95. Without `keyOpt`, all keys are the same as before.
+
+| Item | Before | Now | What to do |
+|---|---|---|---|
+| `keyOpt` (`normalizeUrlOpt`, `unwrapRules`) of `createSeenStore` or `createIdentity`, when the same setting is not given in `contract` of `runListFetch` or in the options of `normalizeItem` and `normalizeItems` | Used only when looking up by URL. Items were stored with a key made by the default rules, so `seen.has(url)` did not find them, and URLs that differ only in a parameter to be kept were dropped as duplicates | Used in both places. The keys of stored items change where the setting makes a difference | New database: nothing. Existing database: the records stored before are not recognized, so they are fetched and stored once more under the new key. To keep the old keys, give the defaults in `contract`: `{ normalizeUrlOpt: {}, unwrapRules: DEFAULT_UNWRAP_RULES }`; looking up by URL then does not find them, as before. If both settings were already given and equal, nothing |
+| `unwrapRules: null` in `keyOpt`, or as the second argument of `unwrapRedirectUrl` | Redirect links were not unwrapped | Counts as not given: `DEFAULT_UNWRAP_RULES` is used, as in `normalizeItem` | Give `[]` to turn unwrapping off |
+| `identity` and `seen` of `runListFetch` both given, and `identity` is not `seen.identity` | Accepted. Duplicates within a batch were judged by one definition and stored items by the other, so items could be dropped without being stored | `ContractError` before anything is fetched: `invalid opt.identity: must be the same object as opt.seen.identity when both are given` | Leave `identity` out, or give `seen.identity` |
+| Items that pass the format check but that the seen store cannot identify, for example because `filter` removed `key` and `url` | Missing from `fresh`, `dupCount` and `invalid`; only the log of the seen store gave their number | Listed at the end of `invalid` of that source and counted in `stats.invalid`; the warning is written once, to the log of `runListFetch` | Expect a higher `stats.invalid` if you compare it with a limit |
+| A hole in an array (`[a, , b]`) given as `sources`, `items`, `stages` or the list of fetchers | An internal `TypeError` | Treated as `undefined` at that position: `ContractError` before the start, or a failed entry when `strictUnhandled` is `false` | Nothing |
+| A hole in `dropParams` | Ignored | `ContractError`, as for `undefined` in that place | Remove the hole |
+| `contract` of a fetcher with a key whose value is `undefined` or `null` | Replaced the value of `contract` of `runListFetch`, for example it removed `maxItems` | Counts as not given | Give `0` for no limit |
+| `replace` on several collections at the same time, when the self-check cannot finish in one folder | All of them failed | Only those with the same `path` and `db` fail | Nothing |
+| Waiting for a leftover lock file that can neither be read nor deleted reliably | Up to 12 retries in one step | At most 3 retries in one step, as in the others. When a lock is taken over is unchanged | Nothing |
+| `close()` of a collection or of a seen store | Resolved to `undefined`, and a failure left no trace | Resolves to `{ ok, message }`; a failure is also logged when `log` is given | Nothing |
+
 Zero and blank keys, blank paths, and options that were read as falsy. Applies to the release after 1.0.94. `normalizeItem`, `normalizeItems` and `normalizeUrl` give the same results as before.
 
 | Item | Before | Now | What to do |

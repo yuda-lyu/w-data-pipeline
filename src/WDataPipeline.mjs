@@ -6,6 +6,7 @@ import { defineFetcher } from './fetch/defineFetcher.mjs'
 import { createFetcherRegistry } from './fetch/fetcherRegistry.mjs'
 import { runListFetch } from './fetch/runListFetch.mjs'
 import { runDetailFetch } from './fetch/runDetailFetch.mjs'
+import { attemptFetch, attemptTimeoutOf } from './fetch/attemptFetch.mjs'
 import { normalizeItem, normalizeItems, normalizeContent } from './fetch/itemContract.mjs'
 import { createSeenStore } from './dedup/createSeenStore.mjs'
 import { createIdentity, defaultIdentityOf } from './dedup/identity.mjs'
@@ -37,8 +38,8 @@ import { createRunLogger, createLogger } from './log/runLogger.mjs'
  *
  * @returns {Object} 回傳套件物件，含 definePipeline、runPipeline、defineStage、createContext、
  *     ContractError、StageError、PipelineError、isTimeoutError、defineFetcher、createFetcherRegistry、
- *     runListFetch、runDetailFetch、normalizeItem、normalizeItems、normalizeContent、createSeenStore、
- *     createIdentity、defaultIdentityOf、openCollection、withCollections、keyStrategies、resolveKeyOf、
+ *     runListFetch、runDetailFetch、attemptFetch、attemptTimeoutOf、normalizeItem、normalizeItems、normalizeContent、
+ *     createSeenStore、createIdentity、defaultIdentityOf、openCollection、withCollections、keyStrategies、resolveKeyOf、
  *     normalizeUrl、unwrapRedirectUrl、isHttpUrl、DEFAULT_UNWRAP_RULES、mapLimit、oneline、
  *     normalizeLogger、nullLogger、acquireLock、inspectLock、deadlineMsOf、parseIsoDuration、
  *     DEADLINE_MARGIN_MS、DEADLINE_FLOOR_MS、budgetOf、reserveOf、reserveMsOf、createRunLogger、
@@ -64,6 +65,8 @@ let WDataPipeline = {
     createFetcherRegistry,
     runListFetch,
     runDetailFetch,
+    attemptFetch,
+    attemptTimeoutOf,
     normalizeItem,
     normalizeItems,
     normalizeContent,

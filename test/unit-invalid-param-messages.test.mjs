@@ -111,6 +111,14 @@ describe('unit-invalid-param-messages', function() {
             assert.throws(() => openCollection({ path: './x', db: 'd', cl: 'c' }), /WOrm（ORM 建構函數）必填/)
         })
 
+        it('[P3-pin] createSeenStore:collection 與 lmdb 皆未給 → ContractError 與既有訊息,不是內部 TypeError', () => {
+            for (const opt of [{}, { lmdb: null }, { collection: null, lmdb: undefined }]) {
+                const e = catchSync(() => createSeenStore({ keyOf: 'raw', ...opt }))
+                assert.ok(e instanceof ContractError, `${e?.name}: ${e?.message}`)
+                assert.equal(e.message, 'createSeenStore 需要 collection 或 lmdb 其中之一')
+            }
+        })
+
         it('[P3-red] runListFetch(strictUnhandled):未處理來源之錯誤訊息只列索引與已註冊抓取器,不含來源名稱與網址', async () => {
             const registry = createFetcherRegistry([{ id: 'l', role: 'list', kinds: ['k'], fetch: async () => [] }])
             const sources = [
