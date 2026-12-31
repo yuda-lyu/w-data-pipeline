@@ -2,7 +2,7 @@ import { mapLimit } from '../util/mapLimit.mjs'
 import { assertObjects, listOf } from '../util/listOf.mjs'
 import { muteOnThrow, muteReject } from '../util/muteReject.mjs'
 import { isTimeoutError, ContractError } from '../core/errors.mjs'
-import { normalizeLogger } from '../util/logger.mjs'
+import { normalizeLogger, isSilent } from '../util/logger.mjs'
 import { oneline } from '../util/oneline.mjs'
 import { errText } from '../util/errText.mjs'
 import { labelOf } from '../util/labelOf.mjs'
@@ -91,10 +91,11 @@ function thrownResult(src, r, added = []) {
  */
 export async function runListFetch(opt = {}) {
     if (opt === null) opt = {} // null 視同未給(規格 V4;原洩內部 TypeError)
-    const { registry, seen, ctx, log: given } = opt
-    const log = normalizeLogger(given)
-    // 本函數印得出警告者，檢測器不再以自己之日誌印同一批；印不出者留給檢測器印
-    const canWarn = typeof given?.warn === 'function' || typeof given?.info === 'function'
+    const { registry, seen, ctx } = opt
+    const log = normalizeLogger(opt.log)
+    // 本函數印得出警告者，檢測器不再以自己之日誌印同一批；印不出者留給檢測器印。
+    // 看正規化後之方法是否為補上之空操作，不看 opt.log 有無該方法：ctx.log 為已正規化者，方法恆在而可能印不出東西
+    const canWarn = !isSilent(log.warn)
     const sources = listOf(opt.sources, 'opt.sources')
     // 數值選項之判讀集中於 util/numSetting（規則帳本 R9）：開工前判一次，給了而無效者視同未給（K3）
     const globalLimit = readNum(opt.concurrency, 'concurrency')

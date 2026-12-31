@@ -11,7 +11,7 @@ import { mkLog, errOf } from './tools/testKit.mjs'
 
 const {
     createFetcherRegistry, createIdentity, createSeenStore, defineFetcher, openCollection, normalizeItem, normalizeItems, normalizeUrl, unwrapRedirectUrl,
-    keyStrategies, runListFetch, runDetailFetch, definePipeline, ContractError, DEFAULT_UNWRAP_RULES,
+    keyStrategies, runListFetch, runDetailFetch, definePipeline, runPipeline, normalizeLogger, nullLogger, ContractError, DEFAULT_UNWRAP_RULES,
 } = WDataPipeline
 
 //以 Map 為庫之檢測器:insert 為「不存在才寫入」;回傳 { seen, db }
@@ -273,6 +273,36 @@ describe('unit-fetch-identity', function() {
             assert.deepEqual(await run(({ info }) => ({ info })), [[mine], []])
             assert.deepEqual(await run(({ warn }) => ({ warn })), [[mine], []])
             for (const log of [undefined, null, {}]) assert.deepEqual(await run(() => log), [[], [own]])
+        })
+
+        it('[invalid:警告之誰印] 原始、正規化一次與兩次、管道內之 ctx.log × 有無 warn、info:恰印一次,有其一者由 opt.log 印,皆無者由檢測器印', async () => {
+            const own = '去重檢測：1 項無法識別而未放行'
+            const mine = `來源[s] 有 1 項無法識別而未放行：${NO_KEY}`
+            const forms = {
+                原始: (log, go) => go(log),
+                正規化一次: (log, go) => go(normalizeLogger(log)),
+                正規化兩次: (log, go) => go(normalizeLogger(normalizeLogger(log))),
+                管道內之ctxLog: async (log, go) => {
+                    const r = await runPipeline(definePipeline({ name: 'p', log, stages: [{ name: 's', run: (ctx) => go(ctx.log) }] }))
+                    assert.equal(r.ok, true)
+                },
+            }
+            for (const [form, use] of Object.entries(forms)) {
+                for (const has of [['warn', 'info'], ['warn'], ['info'], ['error', 'debug'], []]) {
+                    const a = mkLog()
+                    const b = mkLog()
+                    const { seen } = memSeen({ keyOf: 'asis', log: b.log })
+                    const log = Object.fromEntries(has.map((k) => [k, (msg) => a.log.info(msg)]))
+                    await use(log, (given) => listOnce([{ url: REF }], { seen, log: given, filter: (xs) => xs.map(wipe) }))
+                    const got = [a, b].map((L) => L.lines.map((x) => x.msg).filter((m) => m.includes('無法識別')))
+                    assert.deepEqual(got, has.includes('warn') || has.includes('info') ? [[mine], []] : [[], [own]], `${form} ${has}`)
+                }
+            }
+            //nullLogger 亦印不出東西
+            const b = mkLog()
+            const { seen } = memSeen({ keyOf: 'asis', log: b.log })
+            await listOnce([{ url: REF }], { seen, log: nullLogger(), filter: (xs) => xs.map(wipe) })
+            assert.deepEqual(b.of('warn'), [own])
         })
 
         it('[invalid:警告文字] 各項之原因以「；」相連,逾 200 字者截去並補 ...', async () => {

@@ -96,15 +96,18 @@
 
 **測試**:`test/unit-stage-policy.test.mjs`(`[policy:…]`、`[summary:…]`)。
 
-## R22 記錄器之失敗不影響進行中之工作(2026-12-29)
+## R22 記錄器之失敗不影響進行中之工作(2026-12-29;2026-12-31 回傳值一律不交回)
 
-**規則**:使用端之記錄器一律經 `util/logger.mjs` 之 `normalizeLogger` 取用;各方法拋錯、或回傳之 Promise 被拒者,皆不外流,該次回傳 `undefined`.其餘之引數、`this` 與回傳值原樣.站點各自不再包 `try`.
+**規則**:
+1. 使用端之記錄器一律經 `util/logger.mjs` 之 `normalizeLogger` 取用;各方法拋錯、或回傳之 Promise 被拒者,皆不外流.引數與 `this` 原樣.站點各自不再包 `try`.
+2. **各方法恆回傳 `undefined`**,使用端之方法回傳什麼都不交回.why:只把被拒之 Promise 標記為已處理而仍交回者,階段寫 `await ctx.log.info(…)` 即隨之失敗;只於被拒時改值則須把回傳換成另一個 Promise,同步與非同步之記錄器得到不同形狀.盤點(2026-12-31):`src` 與四個下游套件之 `src` 共 421 處呼叫,沒有一處使用回傳值.
+3. **印不印得出東西,看方法是否為補上之空操作**(`isSilent`,內部件),不看 `opt.log` 有無該方法:`ctx.log` 為已正規化者,四個方法恆在.補上之空操作全模組只有一個;再正規化時原樣保留,故經幾層都認得出來.
 
 **依據**:記錄為附加之通知,不承擔成敗.記錄常寫在 `catch` 與 `finally` 內,外流者會蓋掉原錯誤,或使其後之集合不關閉、執行鎖不釋放.
 
-**盤點指令**:`Grep "normalizeLogger\(" src`(呼叫 6 處:`definePipeline.mjs` 2、`createSeenStore.mjs`、`openCollection.mjs`、`runListFetch.mjs`、`runDetailFetch.mjs` 各 1);`Grep "opt\.log\.|spec\.log\." src`(0 處:不直接呼叫使用端之記錄器).
+**盤點指令**:`Grep "normalizeLogger\(" src`(呼叫 6 處:`definePipeline.mjs` 2、`createSeenStore.mjs`、`openCollection.mjs`、`runListFetch.mjs`、`runDetailFetch.mjs` 各 1);`Grep "opt\.log\.|spec\.log\." src`(0 處:不直接呼叫使用端之記錄器);`Grep "isSilent\(" src`(2 處:`normalizeLogger` 內與 `runListFetch.mjs`).
 
-**測試**:`test/unit-logger-throw.test.mjs`.
+**測試**:`test/unit-logger-throw.test.mjs`(日誌四種 × 接日誌之各入口;新增入口即加一列).
 
 ## R18 日誌檔名之各段須為單一檔名片段(2026-12-24)
 
