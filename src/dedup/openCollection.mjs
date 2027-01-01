@@ -1,5 +1,6 @@
 import chkPath from 'wsemi/src/chkPath.mjs'
 import cstr from 'wsemi/src/cstr.mjs'
+import fsGetAbsPath from 'wsemi/src/fsGetAbsPath.mjs'
 import getDiagBriefErr from 'wsemi/src/getDiagBriefErr.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isobj from 'wsemi/src/isobj.mjs'
@@ -11,6 +12,9 @@ import { assertObjects, listOf } from '../util/listOf.mjs'
 import { normalizeLogger } from '../util/logger.mjs'
 import { muteReject } from '../util/muteReject.mjs'
 import { idProblem } from './idProblem.mjs'
+
+/** 帶協定之連線字串（協定名兩字以上，單一字母者為 Windows 磁碟代號） */
+const HAS_SCHEME = /^[A-Za-z][A-Za-z\d+.-]+:\/\//
 
 /** replace 所需之 WOrm 最低相容需求（save 之 option.merge:false 整筆覆寫） */
 const MERGE_FALSE_NEED = 'w-orm-lmdb >= 1.0.41'
@@ -110,7 +114,7 @@ async function probeMergeFalse(WOrm, path, db) {
     }
 }
 
-/** WOrm 建構函數 → { path, db, verdict:Promise<boolean> }（支援度為建構函數之性質，每個建構函數只須判定一次；path、db 為自檢所在之位置） */
+/** WOrm 建構函數 → { loc, db, verdict:Promise<boolean> }（支援度為建構函數之性質，每個建構函數只須判定一次；loc（定案之位置）、db 為自檢所在之位置） */
 const mergeFalseVerdicts = new WeakMap()
 
 /**
@@ -120,12 +124,15 @@ const mergeFalseVerdicts = new WeakMap()
  * 【判定可共用，自檢之失敗不可】支援與否是建構函數之性質，在何處得出皆同；自檢打不開、讀不回則是該處 path／db 之問題。
  *   同時進行之其他集合等到的若是他處之失敗，改以自己之位置重做，否則一個壞掉之資料夾會使健康之集合一起寫不進。
  *   任一時刻至多一個自檢；同一批呼叫中每個位置至多失敗一次（失敗者即拋錯離開），故次數不逾相異之位置數。
+ *
+ * loc 為資料夾定案之位置，比較是否同一處用它：相對路徑於工作目錄切換後字面相同而位置不同。
+ * urlOf 取交給 WOrm 之字串，於每次自檢開始時才呼叫：等候他處之自檢期間工作目錄可能又已切換。
  */
-async function assertMergeFalse(WOrm, path, db) {
+async function assertMergeFalse(WOrm, urlOf, loc, db) {
     for (;;) {
         let probe = mergeFalseVerdicts.get(WOrm)
         if (!probe) {
-            probe = { path, db, verdict: probeMergeFalse(WOrm, path, db) }
+            probe = { loc, db, verdict: probeMergeFalse(WOrm, urlOf(), db) }
             mergeFalseVerdicts.set(WOrm, probe)
         }
         let supported
@@ -134,7 +141,7 @@ async function assertMergeFalse(WOrm, path, db) {
         }
         catch (err) {
             if (mergeFalseVerdicts.get(WOrm) === probe) mergeFalseVerdicts.delete(WOrm) // 先醒者可能已換上自己之自檢，不可誤刪
-            if (probe.path !== path || probe.db !== db) continue
+            if (probe.loc !== loc || probe.db !== db) continue
             throw new Error(`replace 無法確認 WOrm 是否支援 merge:false（自檢失敗：${errText(maskDiagErr(err))}）；replace 需要 ${MERGE_FALSE_NEED}，未確認前不寫入`)
         }
         if (!supported) throw new ContractError(`replace 需要支援 save 之 merge:false（整筆覆寫）的 WOrm（${MERGE_FALSE_NEED}）；注入之 WOrm 未依該選項整筆覆寫，舊鍵會殘留，故拒絕寫入`)
@@ -191,6 +198,10 @@ export function openCollection(opt = {}) {
         if (msg !== '') throw new ContractError(msg)
     }
     if (cl === PROBE_CL) throw new ContractError(`openCollection 的 cl 不可為保留名 ${PROBE_CL}（replace 自檢探針集合專用，共用會讓探針記錄混入業務集合）`)
+    // 資料夾於開啟當下定案：replace 之自檢在首次呼叫時才另開一次，其間工作目錄可能已切換，兩者須為同一處。
+    // 帶協定之連線字串（他後端）不是資料夾，不轉換
+    const locate = () => (HAS_SCHEME.test(path) ? path : fsGetAbsPath(path))
+    const loc = locate()
     // autoGenPk:false —— 主鍵一律由呼叫端自備（見上方「主鍵設計」）
     const wo = WOrm({ url: path, db, cl, autoGenPk: false })
 
@@ -305,7 +316,7 @@ export function openCollection(opt = {}) {
                 throw new ContractError('invalid rec: must be an object')
             }
             const id = assertId(rec.id, `replace(${cl})`)
-            await assertMergeFalse(WOrm, path, db)
+            await assertMergeFalse(WOrm, () => (locate() === loc ? path : loc), loc, db) // 原字串仍指同一處者照交原字串
             const r = await write('replace', `cl=${cl}，id=${id}`, () => wo.save([{ ...rec, id }], { merge: false }))
             assertSaved(r?.[0], 'replace', cl, id)
         },

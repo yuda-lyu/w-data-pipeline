@@ -235,6 +235,65 @@ describe('unit-lock', function() {
         c.release()
     })
 
+    //ways: 同一把鎖之他種路徑寫法;回傳 { file, other }
+    const ways = {
+        '檔名只有大小寫不同,且含字首字尾小寫不同之希臘字母 Σ(僅 Windows)': (fd) => {
+            return process.platform === 'win32' ? { file: `${fd}/ΑΣ_x.lock`, other: `${fd}/ασ_x.lock` } : null
+        },
+        '經指向所在資料夾之目錄連結': (fd) => {
+            fs.symlinkSync(path.resolve(fd), path.resolve(`${fd}-link`), 'junction')
+            return { file: `${fd}/run.lock`, other: `${fd}-link/run.lock` }
+        },
+    }
+    Object.entries(ways).forEach(([label, mk], i) => {
+        for (const isGone of [false, true]) {
+            it(`[lock:同一把之他種寫法] ${label}:${isGone ? '鎖檔已不存在' : '鎖檔仍在'} → ok:false,不動鎖檔;release 後可取得`, function() {
+                const fd = `${TMP}/alias-${i}-${isGone}`
+                fs.mkdirSync(fd, { recursive: true })
+                const p = mk(fd)
+                if (!p) return this.skip()
+                const a = acquireLock(p.file, { staleMs: MIN })
+                assert.equal(a.ok, true)
+                if (isGone) fs.unlinkSync(p.file)
+                else assert.equal(inspectLock(p.other).state, 'self')
+                const txt = isGone ? null : fs.readFileSync(p.file, 'utf8')
+                assert.deepEqual(acquireLock(p.other, { staleMs: MIN }), { ok: false, message: `本行程已持有此鎖（${p.other}）：同一行程內不可重複取得` })
+                assert.equal(fs.existsSync(p.file) ? fs.readFileSync(p.file, 'utf8') : null, txt)
+                a.release()
+                const c = acquireLock(p.other, { staleMs: MIN })
+                assert.equal(c.ok, true)
+                c.release()
+                assert.deepEqual(fs.readdirSync(fd), [])
+            })
+        }
+    })
+
+    it('[lock:同一把之他種寫法] 經另一檔名之硬連結取本行程持有之鎖 → ok:false,兩個檔名皆不動(鍵不同者以 nonce 認出)', () => {
+        const fd = `${TMP}/alias-hard`
+        const a = acquireLock(`${fd}/a.lock`, { staleMs: MIN })
+        fs.linkSync(`${fd}/a.lock`, `${fd}/b.lock`)
+        assert.deepEqual(acquireLock(`${fd}/b.lock`, { staleMs: MIN }), { ok: false, message: `本行程已持有此鎖（${fd}/b.lock）：同一行程內不可重複取得` })
+        assert.deepEqual(fs.readdirSync(fd).sort(), ['a.lock', 'b.lock'])
+        a.release()
+    })
+
+    it('[lock:取不到實際位置] 所在資料夾為互相指向之兩個連結 → 拋出原系統錯誤,不是參數錯誤;inspectLock 不拋錯', () => {
+        const fd = path.resolve(`${TMP}/loop`)
+        fs.mkdirSync(fd, { recursive: true })
+        fs.symlinkSync(path.join(fd, 'b'), path.join(fd, 'a'), 'junction')
+        fs.symlinkSync(path.join(fd, 'a'), path.join(fd, 'b'), 'junction')
+        try {
+            assert.throws(() => acquireLock(path.join(fd, 'a', 'run.lock'), { staleMs: MIN }), (e) => {
+                return e.code !== undefined && e.code !== 'ERR_INVALID_ARG_TYPE' && e.syscall !== undefined
+            })
+            assert.ok(['none', 'held'].includes(inspectLock(path.join(fd, 'a', 'run.lock')).state))
+        }
+        finally {
+            fs.unlinkSync(path.join(fd, 'a'))
+            fs.unlinkSync(path.join(fd, 'b'))
+        }
+    })
+
     it('[unit-lock:226] 鎖檔 pid 為本行程但 nonce 不在登記表(前一個同 pid 行程之殘留)→ dead,可接管', () => {
         const file = `${TMP}/same-foreign/run.lock`
         writeToken(file, { pid: process.pid, at: Date.now(), staleMs: 60 * MIN, nonce: 'previous-life' })

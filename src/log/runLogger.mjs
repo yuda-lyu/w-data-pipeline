@@ -24,6 +24,7 @@ import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import chkPath from 'wsemi/src/chkPath.mjs'
+import fsGetAbsPath from 'wsemi/src/fsGetAbsPath.mjs'
 import execCliFailDetail from 'wsemi/src/execCliFailDetail.mjs'
 import { muteReject } from '../util/muteReject.mjs'
 
@@ -66,7 +67,9 @@ export function createRunLogger(opt = {}) {
     // 路徑之判定取 wsemi chkPath(非空字串、不含 NUL、非純空白且無純空白之段);訊息為既定字面值，不改
     if (chkPath(root, 'opt.root', { nonBlank: true }) !== '') throw new Error('createRunLogger 需要 root')
     if (!isfun(getISO)) throw new Error('createRunLogger 需要 getISO（時區錨定之時間戳函數）')
+    const rootAbs = fsGetAbsPath(root) // open 與各行之寫入都在建立之後,其間工作目錄可能已切換;對外之 file 仍用原字串組成
     let file = null
+    let fileAbs = null
 
     /**
      * 寫一行日誌(帶時間戳與層級);落檔失敗僅吞掉不拋出，echo 開啟時同時輸出 stdout
@@ -77,9 +80,9 @@ export function createRunLogger(opt = {}) {
      */
     const write = (level, msg) => {
         const line = `[${getISO()}] ${level} ${msg}`
-        if (file) {
+        if (fileAbs) {
             try {
-                fs.appendFileSync(file, line + '\n', 'utf8')
+                fs.appendFileSync(fileAbs, line + '\n', 'utf8')
             }
             catch { /* 日誌寫入失敗不影響主流程 */ }
         }
@@ -109,9 +112,11 @@ export function createRunLogger(opt = {}) {
             assertSegment(sub, 'day')
             const named = (name ?? '') !== ''
             if (named) assertSegment(name, 'name')
-            const dir = path.join(root, sub)
-            fsCreateFolder(dir)
-            file = path.join(dir, `${runId}${named ? `-${name}` : ''}.log`)
+            const fn = `${runId}${named ? `-${name}` : ''}.log`
+            const dirAbs = path.join(rootAbs, sub)
+            fsCreateFolder(dirAbs)
+            fileAbs = path.join(dirAbs, fn)
+            file = path.join(root, sub, fn)
             return file
         },
         /** 當次日誌檔路徑(尚未 open 時為 null) */

@@ -53,6 +53,9 @@ import chkPath from 'wsemi/src/chkPath.mjs'
 import delay from 'wsemi/src/delay.mjs'
 import isPidAlive from 'wsemi/src/isPidAlive.mjs'
 import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
+import fsGetAbsPath from 'wsemi/src/fsGetAbsPath.mjs'
+import fsRealPath from 'wsemi/src/fsRealPath.mjs'
+import foldFileName from 'wsemi/src/foldFileName.mjs'
 import { defNum } from '../util/numSetting.mjs'
 
 
@@ -76,14 +79,17 @@ const HELD = new Map()
 
 
 /**
- * 鎖檔路徑之正規化鍵(絕對路徑;Windows 不分大小寫)
+ * 鎖檔路徑之正規化鍵:所在資料夾之實際位置(解開目錄連結)接上檔名;Windows 不分大小寫。
+ * 鎖檔已不存在時只能靠此鍵認出是同一把;鎖檔仍在者另以 nonce 判定(見 judgeLock),不依賴路徑寫法。
+ * 整串轉小寫不可用:希臘字母 Σ 依其在字串中之位置轉成不同之小寫,同一檔會得到兩個鍵
  *
  * @param {String} file 輸入鎖檔路徑字串
  * @returns {String} 回傳正規化鍵
  */
 function keyOf(file) {
-    const p = path.resolve(file)
-    return process.platform === 'win32' ? p.toLowerCase() : p
+    const fd = path.dirname(file)
+    const p = path.join(fsRealPath(fd) ?? path.resolve(fd), path.basename(file))
+    return process.platform === 'win32' ? foldFileName(p) : p
 }
 
 
@@ -198,7 +204,7 @@ export function inspectLock(file, opt = {}) {
         // 若當成壞檔即可接管,會刪掉仍在執行者之鎖,兩條管線同時跑
         return { ...unknownState(staleMs), state: 'held', readError: e.code || 'UNKNOWN' }
     }
-    return judgeLock(file, got, staleMs)
+    return judgeLock(got, staleMs)
 }
 
 
@@ -235,12 +241,11 @@ function readLock(file) {
 /**
  * 由讀得之鎖檔內容判定鎖之狀態(不讀檔);判準見 inspectLock
  *
- * @param {String} file 輸入鎖檔路徑字串
  * @param {Object|null} got 輸入 readLock 之產出
  * @param {Integer} staleMs 輸入取鎖者之陳舊期限毫秒數
  * @returns {Object} 回傳 inspectLock 之回傳物件
  */
-function judgeLock(file, got, staleMs) {
+function judgeLock(got, staleMs) {
     const base = unknownState(staleMs)
     if (got === null) return base
     const { st, txt } = got
@@ -266,7 +271,7 @@ function judgeLock(file, got, staleMs) {
 
     // 本行程之 pid:nonce 在登記表內＝本行程持有中;否則為前一個同 pid 行程之殘留(pid 重用或未釋放即結束)
     if (tok.pid === process.pid) {
-        const self = isestr(tok.nonce) && HELD.get(keyOf(file)) === tok.nonce
+        const self = isestr(tok.nonce) && [...HELD.values()].includes(tok.nonce)
         return self ? { ...info, state: 'self', alive: true, self: true } : { ...info, state: 'dead', alive: false }
     }
     const alive = isPidAlive(tok.pid) // 無法判定(無權限、他種錯誤)一律視為存活:不把他行程之鎖誤判為殘留而搶走
@@ -291,6 +296,17 @@ function busyMessage(s) {
 
 
 /**
+ * 本行程已持有此鎖之說明文字(既有契約,測試據此比對)
+ *
+ * @param {String} file 輸入鎖檔路徑字串
+ * @returns {String} 回傳說明文字
+ */
+function selfMessage(file) {
+    return `本行程已持有此鎖（${file}）：同一行程內不可重複取得`
+}
+
+
+/**
  * 產生一把鎖之釋放函數(契約見 acquireLock 之 JSDoc〈release〉)
  *
  * @param {String} file 輸入鎖檔路徑字串
@@ -299,6 +315,7 @@ function busyMessage(s) {
  * @returns {Function} 回傳釋放函數,呼叫後回傳 { ok, message }
  */
 function releaserOf(file, key, nonce) {
+    const fp = fsGetAbsPath(file) // 釋放在取鎖之後才執行，其間工作目錄可能已切換；訊息仍用原字串
     let called = false
     return () => {
         if (called) return { ok: true, message: '' }
@@ -306,8 +323,8 @@ function releaserOf(file, key, nonce) {
         HELD.delete(key) // 未釋放者他人不可取得(見 acquireLock),故此登記必為本次之 nonce
         try {
             retrySync(() => {
-                const cur = JSON.parse(fs.readFileSync(file, 'utf8'))
-                if (cur?.nonce === nonce) fs.unlinkSync(file) // 已被他實例接管(nonce 不同)即不動
+                const cur = JSON.parse(fs.readFileSync(fp, 'utf8'))
+                if (cur?.nonce === nonce) fs.unlinkSync(fp) // 已被他實例接管(nonce 不同)即不動
             }, RETRY_RELEASE, isBusy)
         }
         catch (e) {
@@ -432,7 +449,7 @@ export function acquireLock(file, opt = {}) {
     const staleMs = callerStaleOf(opt)
     const key = keyOf(file)
     // 登記優先於鎖檔:本行程之鎖逾期而被他行程接管並釋放後鎖檔已不存在,但本行程之工作可能仍在執行
-    if (HELD.has(key)) return { ok: false, message: `本行程已持有此鎖（${file}）：同一行程內不可重複取得` }
+    if (HELD.has(key)) return { ok: false, message: selfMessage(file) }
     fsCreateFolder(path.dirname(file))
 
     // 至多兩次:第一次建立失敗且可接管者清除後再試一次;不迴圈(兩個行程同時接管同一把殘留或陳舊之鎖時可能都取得,見已知限制②)
@@ -462,11 +479,12 @@ export function acquireLock(file, opt = {}) {
                 reading = true
                 const got = readLock(file)
                 reading = false
-                const cur = judgeLock(file, got, staleMs)
+                const cur = judgeLock(got, staleMs)
                 // corrupt／dead／stale 清除後再以 'wx' 建立一次;none 者不刪:持鎖者剛正常釋放,此刻若有鎖檔必為他人新建
-                if (round === 0 && cur.state !== 'held' && cur.state !== 'none') fs.unlinkSync(file)
+                if (round === 0 && ['corrupt', 'dead', 'stale'].includes(cur.state)) fs.unlinkSync(file)
                 return cur
             }, RETRY_TAKE, (e) => reading || isBusy(e))
+            if (s.state === 'self') return { ok: false, message: selfMessage(file) } // 以另一種路徑寫法(如指向鎖檔之連結)取本行程持有之鎖
             if (s.state === 'held') return { ok: false, message: busyMessage(s) }
         }
         catch (e) {

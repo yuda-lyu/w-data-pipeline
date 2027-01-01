@@ -395,7 +395,7 @@ if (report.lockSkipped) {
 - **取得與釋放**：以 `'wx'`（`O_CREAT|O_EXCL`）原子建立鎖檔；已存在時以 `inspectLock` 判定，可接管者（`corrupt`／`dead`／`stale`）刪除後再建立一次，判定當下已無鎖檔（`none`）者不刪檔而直接再建立一次（至多兩回合，不迴圈；兩個行程同時接管同一把殘留或陳舊之鎖時可能都取得，見已知限制②）；父目錄不存在自動建立。鎖檔被其他程式短暫占用而建不出來、讀不到，或刪不掉可接管之鎖檔時，每一步皆同步重試至多 3 次、每次等 25 毫秒（清除殘留之重新判定與刪除合為一步，共用這 3 次）；一次取鎖至多四步，等候期間本行程不處理其他事；重試刪除之前重新判定，不會刪到等待期間他行程新建之鎖。建立後寫不進內容（如磁碟已滿）者拋出原系統錯誤，並清除本次所建之鎖檔（核對路徑上仍是同一檔才刪；被占用者同步重試至多 5 次、每次等 40 毫秒），下一次取鎖不會被它擋住。`file` 為空字串、純空白、含純空白之段或含 NUL 者拋「需要 file」之錯誤。
 - **`release()`**：只在鎖檔 nonce 仍為自己時才刪檔，被接管後晚到的 `release` 不會刪掉接管者的鎖。回傳 `{ ok, message }` 而不拋錯：已刪除、鎖檔已不存在或已非自己之鎖者 `ok` 為 `true`；被占用者同步重試至多 5 次、每次等 40 毫秒仍刪不掉，或遇其他系統錯誤者 `ok` 為 `false`，`message` 為「鎖檔未能刪除（系統錯誤碼 X，&lt;file&gt;）」，此時占用解除後本行程可接管該殘留之鎖，他行程則須等本行程結束或逾 `staleMs`。重複呼叫者第 2 次起不動檔案。`definePipeline` 收到 `ok: false` 或 `release` 拋錯時記 warn「釋放執行鎖失敗」，不影響該輪之結果；自訂鎖之 `release` 不回傳者視為成功。
 - **陳舊期限由持鎖者宣告**：鎖檔記 `{ pid, at, staleMs, nonce }`，他人判定一律以持鎖者宣告之 `staleMs` 為準（長時執行宣告數百分鐘、每小時輪次宣告 65 分共用一把鎖時，輪次不會於 65 分後接管仍在跑的長時執行）；鎖檔無宣告值或宣告值不合理（非正整數、逾 7 天）時退回取鎖者之 `opt.staleMs`；`opt.staleMs` 須為正整數毫秒（數字字串亦收），未給取 3600000，給了而無效（`Infinity`、`'0x10'`、小數、逾 4294967295 等）即拋 `invalid opt.staleMs: must be a positive integer (milliseconds)`，`opt` 不是一般物件則拋 `invalid opt: must be a readable object`，皆不動鎖檔。持鎖行程是否存活以 wsemi `isPidAlive` 判定（只有 `ESRCH` 判死，無法判定者視為存活，不搶鎖）。
-- **同一行程也互斥**：同一行程內第二次取同一把鎖回 `ok:false`，訊息為「本行程已持有此鎖（&lt;file&gt;）：同一行程內不可重複取得」，不看鎖檔是否還在：逾期而被他行程接管並釋放後，原取得者之工作可能仍在執行，故未呼叫 `release` 之前仍不可再取得；此時人工刪除鎖檔無效，須重啟該行程；鎖檔 pid 為本行程但 nonce 不在行程內登記表者視為前一個同 pid 行程之殘留（可接管）。登記表為**模組級單一份**，故同一行程內取用同一把鎖者須用同一份本模組（主入口與深層路徑匯入者即為同一份；兩份實作各有自己的登記表，混用會互判殘留而接管）。
+- **同一行程也互斥**：同一行程內第二次取同一把鎖回 `ok:false`，訊息為「本行程已持有此鎖（&lt;file&gt;）：同一行程內不可重複取得」，不看鎖檔是否還在，也不看路徑寫法（相對路徑、經目錄連結、Windows 之大小寫皆視為同一把）：逾期而被他行程接管並釋放後，原取得者之工作可能仍在執行，故未呼叫 `release` 之前仍不可再取得；此時人工刪除鎖檔無效，須重啟該行程；鎖檔 pid 為本行程但 nonce 不在行程內登記表者視為前一個同 pid 行程之殘留（可接管）。登記表為**模組級單一份**，故同一行程內取用同一把鎖者須用同一份本模組（主入口與深層路徑匯入者即為同一份；兩份實作各有自己的登記表，混用會互判殘留而接管）。
 - **`inspectLock(file, { staleMs })`**（唯讀，不取得、不修改）：回 `{ state, pid, at, ageMs, staleMs, staleMsFrom:'holder'|'caller', alive, clockSkew, self }`，`state` 為 `none`（無鎖檔）、`corrupt`（壞檔或逾 2 秒寬限仍空）、`dead`（持鎖行程不存在，或為本行程 pid 之前世殘留）、`stale`（行程存活但逾陳舊期限）、`held`（行程存活且未逾期，含建立中之空檔；鎖檔在而重試後仍讀不到者亦為 `held`，`pid`、`at` 為 `null`，另帶系統錯誤碼 `readError`）、`self`（本行程現持有）。時鐘回撥（鎖時刻在未來）時 `ageMs` 以 0 計並標 `clockSkew`。
 - **訊息契約**：被占用時 `message` 前綴為「另一個執行中（pid X，已執行 Ns，陳舊期限 N 分（持鎖者宣告））」；讀不到、建不出或刪不掉殘留之鎖檔時為「另一個執行中（無法讀取鎖檔，系統錯誤碼 X）」「另一個執行中（無法建立鎖檔，系統錯誤碼 X）」「另一個執行中（無法刪除殘留之鎖檔，系統錯誤碼 X）」，結果另帶 `code`（系統錯誤碼；一般占用者無此欄）；`definePipeline` 以 `管道[name] 略過本輪：…` 轉印之（一般占用記為 warn，帶 `code` 者記為 error，且 `report.lockCode` 為該碼，其他情形為空字串），巡檢據字樣比對，不可改字。
 - **已知限制**：①pid 重用：持鎖者崩潰而其 pid 被其他長命行程取得時，存活探測誤判為仍在跑，最壞阻擋至持鎖者宣告之期限（被擋之輪次於日誌記「略過本輪」）；②兩個行程同時接管同一把殘留或陳舊之鎖時，後刪者可能刪到先取得者剛建立之鎖而兩者皆取得（殘留之鎖存在而多個行程於數毫秒內同時起跑時，實測 4 個行程為 581 次中 45 次，2 個行程約 40 次中 6 次；前一持鎖者正常釋放而無殘留者為 0。前次異常中止後，請避免多個行程同時起跑）；③休眠喚醒後牆鐘前跳，存活之持鎖者可能被判陳舊；④鎖只涵蓋管線各段，`runPipeline` 回傳前即釋放（有逾時而未結束之階段者，保留至其結束），其後之執行摘要與收尾鉤子不在鎖內，`inspectLock` 回 `none` 不代表該行程已不再使用資料庫；⑤鎖檔在而讀不到、建不出來，或判為殘留而刪不掉（被占用、無權限）時一律視為被占用，長期如此者後續各輪皆略過，須依訊息內之系統錯誤碼人工排除；以 `report.lockCode` 是否非空字串即可與「另一輪正在跑」區分並告警。
@@ -446,7 +446,23 @@ let pl = definePipeline({ name: '抓取彙整', stages: [ /* ... */ ], log: lg }
 - **根目錄**：`root`、`dir` 為空字串、純空白、含純空白之段或含 NUL 者，於建立時拋既有訊息（「需要 root」「需要 { dir, clock }」），不建資料夾。
 - **兩套方法名**：`log`／`logWarn`／`logError` 與 `info`／`warn`／`error`（同一函數）；`withTag(tag)` 回帶前綴之子記錄器（六個方法），前綴一致才能事後以 grep 逐步驟抽取。
 
+### 相對路徑
+`acquireLock` 之 `file`、`createRunLogger` 之 `root`、`createLogger` 之 `dir`、`openCollection` 之 `path` 可給相對路徑，以呼叫當時之工作目錄為準。其後以 `process.chdir` 切換工作目錄者，`release()`、各行日誌與 `replace` 之首次自檢仍在原處，不會動到新工作目錄下之同名項目。
+
+- 回傳之路徑（`open` 之回傳、`file`）與訊息內之路徑維持所給之寫法，切換工作目錄後以該相對路徑開檔者須自行換算，或一開始就給絕對路徑。
+- `openCollection` 之 `path` 照所給之寫法交給注入之 WOrm；帶協定之連線字串（如 `mongodb://…`）不是資料夾，恆不轉換。
+
 ## Breaking changes
+Relative paths after the working directory changes, the same lock under another spelling, and query objects. Applies to the release after 1.0.98. Without `process.chdir`, relative paths work as before.
+
+| Item | Before | Now | What to do |
+|---|---|---|---|
+| `release()` of a lock whose `file` is a relative path, called after `process.chdir` (a pipeline with `lock` releases in the same way) | It looked for the file under the new working directory. The lock file stayed while `ok` was `true` | The lock file made by `acquireLock` is deleted | Nothing |
+| `root` of `createRunLogger` or `dir` of `createLogger` is a relative path and the working directory changes later | The next lines, or the file opened later, were written under the new working directory | They stay in the folder given when the logger was created | Nothing |
+| First `replace` of a collection whose `path` is a relative path, called after `process.chdir` | The self-check opened a database under the new working directory | The self-check uses the folder of the collection | Delete the folder `__wdp_probe__` that was left there, if any |
+| `acquireLock` in a process that already holds the lock, with another spelling of the path: through a linked folder or a hard link, or (on Windows) with other letter case where the name has letters such as `Σ` | `ok` was `true` and the lock file was replaced, so both callers ran | `ok` is `false`, as for the same spelling; `inspectLock` reports `self` | Nothing |
+| An object that has a `then` method but is not a promise (a query object of an ORM, for example), given or returned where it is not accepted | Its `then` was called, which runs the query of many ORMs | Its `then` is not called. The error is the same | Nothing |
+
 Return values of a logger. Applies to the release after 1.0.97.
 
 | Item | Before | Now | What to do |

@@ -9,7 +9,7 @@
 | 檔 | 內容 | 條號或節 |
 |---|---|---|
 | `rulebook.md`(本檔) | 總說明、集合層之寫入與 find、破壞性變更紀錄 | R1～R4、〈破壞性變更紀錄〉 |
-| `rulebook_runner.md` | 執行鎖、截止、預算、`HELD` 登記表、相依邊界、逾時未落定、階段政策、日誌檔名 | R5～R7、R13、R14、R18 |
+| `rulebook_runner.md` | 執行鎖、截止、預算、`HELD` 登記表、相依邊界、逾時未落定、階段政策、日誌檔名 | R5～R7、R13、R14、R18、R22、R23 |
 | `rulebook_input.md` | 傳給 wsemi 之值、查表之鍵、無效參數訊息(含路徑之純空白)、布林、外來錯誤、選項是否給了、設定只讀一次 | R8、R10～R12、R17、R19、R20 |
 | `rulebook_input_num.md` | 數值設定之判讀集中於一處(`src/util/numSetting.mjs`) | R9 |
 | `rulebook_input_key.md` | 鍵之轉換(含兩側同鍵、網址設定、`normalizeUrl` 之規則)、清單參數(含稀疏陣列之洞)、清單抓取之契約層與檢測層 | R15、R16、R21 |
@@ -81,6 +81,9 @@
 
 ## 破壞性變更紀錄
 
+- **2027-01-01(晚於 1.0.98;README〈Breaking changes〉;未切換工作目錄者不變)**:
+  - **相對路徑**(R23):`release()`、日誌之各行與 `open`、`replace` 之首次自檢,由執行當時之工作目錄改為以取鎖、建立、開啟當時者為準。
+  - **遭拒收之值**(R16):只有 `then` 之物件(如 ORM 之查詢物件)不再呼叫其 `then`;所拋之錯誤不變。
 - **2026-12-29(晚於 1.0.95;改前、改後與使用端作法逐條列於 README〈Breaking changes〉;未給 `keyOpt` 者主鍵逐字不變)**:
   - **網址設定**(R15):`keyOpt` 之 `normalizeUrlOpt`、`unwrapRules` 而契約層未另給者,入庫之主鍵由依預設改為依 `keyOpt`;既有資料庫之舊記錄以新主鍵對不上,會再入庫一次。`unwrapRules` 給 `null` 等空值者由不解轉址改為用預設規則。
   - **清單抓取**(R21):`opt.identity` 與 `opt.seen.identity` 不是同一物件者由照常執行改為開工前拋 `ContractError`;檢測層判為無效者併入 `invalid` 與 `stats.invalid`(原不在任何一欄);抓取器之 `contract` 之 `undefined`、`null` 由蓋掉全域值改為視為未給。

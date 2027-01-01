@@ -20,7 +20,7 @@
 
 **與執行殼原始碼之刻意差異(僅此;2026-12-22 對①③⑤之變更確有語意差異,已於各項與〈破壞性變更紀錄〉載明,其餘皆不改語意)**:①`callerStaleOf` 取 `opt.staleMs` 不再依賴 `lodash-es/get.js`(呼叫端已確認 opt 為物件,等價;不隱性依賴 wsemi 之轉依賴);2026-12-22 起其判讀改經 `defNum(opt.staleMs, 'staleMs', …)`(R9:正整數毫秒,數字字串亦收,未給取預設 3600000,給了而無效即拋;原為 `ispint ? cint : 3600000`,見〈破壞性變更紀錄〉);②`createLogger.cliFail` 之失敗摘要改用 wsemi `execCliFailDetail`(主控裁定;與原 `cliFailDetail` 同契約,細節差異見下);③行程存活判定改用 wsemi `isPidAlive`(2026-12-22,取代本檔自寫之 `pidAlive`;**此項與⑤為本段「皆不改語意」之例外**:原自寫版只有 `EPERM` 判活、其餘錯誤〔含 `EACCES`〕判死,`isPidAlive` 改為只有 `ESRCH` 判死、其餘錯誤皆判活,即「無法判定」由判死〔可能接管仍在執行之持鎖者〕改判活〔保守,不搶鎖〕;無效 pid 仍判死;`ESRCH`、`EPERM` 兩常見情形結果不變,見〈破壞性變更紀錄〉),`inspectLock`／`acquireLock` 對 `file` 以 wsemi `chkPath` 判定(NUL、空字串、非字串即拋;2026-12-28 起帶 `nonBlank: true`,純空白與含純空白之段者亦拋,見 R11),拋出之訊息字面不變(`inspectLock 需要 file（鎖檔路徑字串）`、`acquireLock 需要 file（鎖檔路徑字串）`);④檔頭與 JSDoc 僅改檔名、時鐘說明(`util/clock` → 鴨子型別/wsemi `genClockTZ`)並補 `definePipeline` 用法範例;⑤`opt` 形態檢查由 `isobj` 改 wsemi `isPlainObj`(2026-12-22,規格 V4;`inspectLock`／`acquireLock`／`createRunLogger`／`createLogger` 四處,審計 PL20):陣列、類別實例、`Map` 等原會被讀取其屬性,現於 `createRunLogger`／`createLogger` 視為未給(`{}`),於 `inspectLock`／`acquireLock` 即拋 `invalid opt: must be a readable object`;一般物件與無原型物件(`Object.create(null)`)照讀;R5 訊息字面不變(類別實例形態之 `root`／`dir` 因此視為缺而拋既定訊息),讀鎖檔內容之 `isobj(tok)`(`executionLock.mjs:258`)為判讀檔案資料而非 `opt`,不改。**`execCliFailDetail` 與原 `cliFailDetail` 之細節差異(屬 wsemi 契約;實測 14 類輸入 10 同 4 異,腳本存主控任務夾證據 `pl39-evidence/diff-clifail.mjs`)**:僅在畸形輸入相異——`attempts` 為小數(`1.5`)或負數(`-1`)時原會顯示「，共試 1.5 次」、wsemi 不顯示;`stderr` 非字串(數字、Buffer)時原以 `String(x)` 轉字串顯示、wsemi 視為無.整數(含數字字串 `'3'`)、`0`、`null`／`undefined`／`{}`、多行與超長 stderr 皆相同;`execCli` 實際產出(整數 attempts、字串 stderr)不受影響.
 
-**盤點指令**:`Grep "lodash|from '\.\./util|w-dispatch-ai" src/lock src/budget src/log`(僅 `budget.mjs` 檔頭註解提及 w-dispatch-ai,不得有 import;`from '../util` 之命中只能是 `../util/numSetting.mjs` 恰 3 處〔`budget.mjs`、`deadline.mjs`、`executionLock.mjs`〕與 `../util/muteReject.mjs` 恰 2 處〔`budget.mjs`、`runLogger.mjs`;本身零 import,用途見 R16〕;`numSetting.mjs` 只 import `wsemi/src/iseint.mjs`、`wsemi/src/isenum.mjs` 與 `../core/errors.mjs`〔錯誤類別檔,只 import wsemi `getErrorMessage`、`isobj`〕,故三組件對外之相依邊界不增);`Grep "^import" src/lock src/budget src/log`(25 處;只允許 `fs`、`path`、`wsemi/src/*`〔`executionLock.mjs` 之同步等待取 wsemi `delay` 之 `useSync`,不自寫〕,另加上述 5 處 `../util`;2026-12-22 前為「不得有 `../util`」)。
+**盤點指令**:`Grep "lodash|from '\.\./util|w-dispatch-ai" src/lock src/budget src/log`(僅 `budget.mjs` 檔頭註解提及 w-dispatch-ai,不得有 import;`from '../util` 之命中只能是 `../util/numSetting.mjs` 恰 3 處〔`budget.mjs`、`deadline.mjs`、`executionLock.mjs`〕、`../util/muteReject.mjs` 恰 2 處〔`budget.mjs`、`runLogger.mjs`;只 import `wsemi/src/pm2resolve.mjs`,用途見 R16〕;`numSetting.mjs` 只 import `wsemi/src/iseint.mjs`、`wsemi/src/isenum.mjs` 與 `../core/errors.mjs`〔錯誤類別檔,只 import wsemi `getErrorMessage`、`isobj`〕,故三組件對外之相依邊界不增);`Grep "^import" src/lock src/budget src/log`(29 處;只允許 `fs`、`path`、`wsemi/src/*`〔`executionLock.mjs` 之同步等待取 wsemi `delay` 之 `useSync`,不自寫〕,另加上述 5 處 `../util`;2026-12-22 前為「不得有 `../util`」)。
 
 **測試**:`test/unit-lock.test.mjs`(執行殼 `unit-lock` 14 案＋`unit-util:24-75` 4 案,逐字移植,含 8 子行程取鎖與崩潰殘留接管)、`test/unit-budget.test.mjs`(原檔實有 6 個 `it`,派工單／建議檔稱 7 案,以原檔為準)、`test/unit-deadline.test.mjs`(5 案)、`test/unit-run-logger.test.mjs`(`unit-runner:80,100`＋`unit-check-ops:34,39` 共 4 案,另補 4 案:寫檔失敗吞掉、echo 與五字元對齊、兩套方法名同一函數、clock 鴨子型別)、`test/unit-default-impl.test.mjs`(整合 9 案);`it` 標題前綴 `[原檔簡名:行號]` 標原檔行號,`[新增]` 為原測試未覆蓋者。指令 `npx mocha --no-parallel test/unit-lock.test.mjs test/unit-budget.test.mjs test/unit-deadline.test.mjs test/unit-run-logger.test.mjs test/unit-default-impl.test.mjs --timeout 180000`(經 `quiet-run --lock`)。變異證明 26 個全數轉紅(腳本模式見經驗檔)。
 
@@ -31,6 +31,8 @@
 **讀不到鎖檔不得接管(2026-12-24)**:`inspectLock` 讀取鎖檔(`statSync`、`readFileSync`)之錯誤,只有 `ENOENT` 當成無鎖;其餘(`EBUSY`、`EPERM`、`EACCES`、`EMFILE`、`EISDIR` 等)先同步重試(R5 之 `RETRY_TAKE`),仍讀不到者一律回 `held` 並帶 `readError`,`acquireLock` 回 `ok:false` 與 `code`,不刪檔。why:讀不到不等於壞檔,當成 `corrupt` 會刪掉仍在執行者之鎖;防毒、備份、索引開檔之占用多在數十毫秒內結束,不重試則整輪白白略過。讀得到而內容壞掉者仍為 `corrupt`、可接管。
 
 **本行程登記優先(2026-12-24)**:`acquireLock` 先查 `HELD`,本行程未釋放者一律回「本行程已持有此鎖」,不看鎖檔是否還在。why:本行程逾期而被他行程接管並釋放後鎖檔已不存在,但本行程之工作可能仍在執行。故此時以人工刪除鎖檔無效,須重啟該行程(README 已寫明)。
+
+**同一把鎖之他種寫法(2027-01-01)**:以兩道判定認出.①鍵(`keyOf`):鎖檔所在資料夾之實際位置(wsemi `fsRealPath`)接上檔名,Windows 再經 wsemi `foldFileName`;供鎖檔已不存在時使用.②鎖檔仍在者,內容之 pid 為本行程而 nonce 在 `HELD` 之值內即為 `self`,不看鍵,故硬連結等鍵不同者亦認得;`acquireLock` 遇 `self` 回「本行程已持有此鎖」而不刪檔.why:原以整串轉小寫為鍵且以鍵查 nonce,`Σ` 依位置轉成不同之小寫,經目錄連結者字面不同,皆被判為前世殘留而接管,同一行程內兩個呼叫者同時執行.已知界限:`foldFileName` 視為同一檔而磁碟為兩檔之少數字元(如 `ß` 與 `ẞ`),兩把鎖會互斥(偏向拒絕).盤點:`Grep "HELD\." src/lock`(4 行:`values`、`delete`、`has`、`set` 各 1);`Grep "unlinkSync" src/lock` 中清除殘留者只在 `corrupt`、`dead`、`stale`.測試:`unit-lock` 之〔lock:同一把之他種寫法〕5 案.
 
 **`none` 不刪檔(2026-12-24)**:只有 `corrupt`、`dead`、`stale` 才刪檔後重建;判定為 `none` 者直接再以 `'wx'` 建立。why:建立遇 `EEXIST` 後判為 `none`,表示持鎖者剛正常釋放,此刻若有鎖檔必為第三者新建。
 
@@ -108,6 +110,27 @@
 **盤點指令**:`Grep "normalizeLogger\(" src`(呼叫 6 處:`definePipeline.mjs` 2、`createSeenStore.mjs`、`openCollection.mjs`、`runListFetch.mjs`、`runDetailFetch.mjs` 各 1);`Grep "opt\.log\.|spec\.log\." src`(0 處:不直接呼叫使用端之記錄器);`Grep "isSilent\(" src`(2 處:`normalizeLogger` 內與 `runListFetch.mjs`).
 
 **測試**:`test/unit-logger-throw.test.mjs`(日誌四種 × 接日誌之各入口;新增入口即加一列).
+
+## R23 留到之後才用之相對路徑,於呼叫當時定案(2027-01-01)
+
+**規則**:
+1. 使用端所給之檔案或資料夾路徑,凡留到其後之方法、回呼或任何等待之後才存取者,檢測通過後隨即以 wsemi `fsGetAbsPath` 轉為絕對路徑,其後一律以此存取.須先檢測再轉:空字串會轉成工作目錄.
+2. 回傳值、日誌與錯誤訊息維持使用端所給之寫法,不換成絕對路徑.
+3. 交給注入之 WOrm 者照所給之寫法(他後端之 `path` 不一定是資料夾);只有工作目錄已切換、原寫法已指到他處時才改給絕對路徑.帶協定之連線字串恆不轉.
+4. `..` 之處置:Windows 以 `path.resolve` 轉換(會消去 `..`,與系統解析路徑之方式相同);其他平台只在前面接上工作目錄,不消去 `..`(前一段為連結時,消去後會指到別處).
+
+**why**:工作目錄為整個行程共用,使用端或他套件於執行途中切換時,鎖檔留著而 `release()` 回報成功,日誌寫進他處之同名資料夾,自檢於他處另開一個資料庫,皆沒有訊息.
+
+**盤點指令**:`Grep "fsGetAbsPath\(" src` 命中 3 處(下表前三列).站點全集為各對外函數所收之路徑:
+
+| 站點 | 何時存取 | 狀態 |
+|---|---|---|
+| `executionLock.mjs` `releaserOf` 之 `file` | `release()` | 已套 |
+| `runLogger.mjs` `createRunLogger` 之 `root`(`createLogger` 之 `dir` 亦經此) | `open` 與各行 | 已套 |
+| `openCollection.mjs` 之 `path` | `replace` 首次自檢 | 已套(自檢之位置與其失敗之共用範圍皆以絕對路徑比對;`createSeenStore`、`withCollections` 經此) |
+| `executionLock.mjs` `acquireLock`、`inspectLock` 之 `file` | 呼叫當下,全程同步 | 不適用;登記表之鍵原即為 `path.resolve` |
+
+**測試**:`test/unit-path-at-call.test.mjs`(切換工作目錄者以子行程 `test/tools/chdirCase.mjs` 執行).
 
 ## R18 日誌檔名之各段須為單一檔名片段(2026-12-24)
 

@@ -5,6 +5,8 @@
 
 import assert from 'node:assert/strict'
 import { runInline } from './tools/testKit.mjs'
+import { listOf } from '../src/util/listOf.mjs'
+import { muteReject } from '../src/util/muteReject.mjs'
 
 //各站共用之前置:bad 為其後 reject 之 Promise;wrote 計寫入次數
 const HEAD = `
@@ -105,6 +107,29 @@ describe('unit-rejected-promise', function() {
         assert.deepEqual(r.out.trim().split('\n').map((x) => JSON.parse(x)), [...Object.entries(SITES).map(([name, [, want]]) => [name, want]), ['寫入次數', 0]])
         assert.equal(r.err, '')
         assert.equal(r.code, 0)
+    })
+
+    it('[mute:只有 then 之物件] 不呼叫其 then(如查詢物件,呼叫即執行該查詢);任何值皆不拋錯,回傳 undefined', async () => {
+        let n = 0
+        const query = {
+            then: () => {
+                n++
+            }
+        }
+        const hostile = Object.defineProperty({}, 'then', {
+            get: () => {
+                throw new Error('x')
+            }
+        })
+        const revoked = Proxy.revocable({}, {})
+        revoked.revoke()
+        for (const v of [query, hostile, revoked.proxy, undefined, null, 0, '', () => {}, Promise.resolve(1)]) assert.equal(muteReject(v), undefined)
+        await new Promise((resolve) => setImmediate(resolve))
+        assert.equal(n, 0)
+        // 拒收之站同此:清單須為陣列,誤給查詢物件者拋錯而不執行它
+        assert.throws(() => listOf(query, 'items'), { name: 'ContractError' })
+        await new Promise((resolve) => setImmediate(resolve))
+        assert.equal(n, 0)
     })
 
     it('[mute:對照] 同一前置下,無人處理之 Promise 會使子行程以離開碼 1 結束,其後各站不執行', async () => {

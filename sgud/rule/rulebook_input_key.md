@@ -75,7 +75,7 @@ why:轉不出文字者是函數寫錯(多為漏寫 `await`),每一筆都會如�
 
 **內文抓取器回傳之 `links` 同判準**:`normalizeContent`(`itemContract.mjs:255`,同以 `isThenable` 判)見任一元素為 Promise,該篇即為 `ok: false`、`reason: 'bad-return'`,訊息為固定字樣;`links` 之其他元素照常過濾。why:略去 Promise 而仍回成功者,連結靜默消失。
 
-**遭拒收之 Promise 不得成為未處理之拒絕(2026-12-24)**:使用端漏寫 `await` 或把函數寫成非同步,而其回傳遭拒收者,拋錯之前先經 `util/muteReject.mjs` 之 `muteReject(v)` 接上空的 `catch`。why:原因已由所拋之錯誤說明,而該 Promise 其後 reject 時沒有人接,Node 預設會結束整個行程。清單由某一元素使整批拋錯者,全部元素逐一接上,不只被指出之那一個:以同檔之 `muteOnThrow(list, fn)` 包住檢查。
+**遭拒收之 Promise 不得成為未處理之拒絕(2026-12-24)**:使用端漏寫 `await` 或把函數寫成非同步,而其回傳遭拒收者,拋錯之前先經 `util/muteReject.mjs` 之 `muteReject(v)` 接住其拒絕(2027-01-01 起以 wsemi `pm2resolve` 執行而不等待;只有 `then` 之物件,如 ORM 之查詢物件,不呼叫其 `then`:呼叫即執行該查詢)。why:原因已由所拋之錯誤說明,而該 Promise 其後 reject 時沒有人接,Node 預設會結束整個行程。清單由某一元素使整批拋錯者,全部元素逐一接上,不只被指出之那一個:以同檔之 `muteOnThrow(list, fn)` 包住檢查。
 
 | 站點 | 遭拒收之值 |
 |---|---|
